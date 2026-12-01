@@ -1,0 +1,81 @@
+# Architektur
+
+## Grundsätze
+1. **Ein Modul, eine Verantwortung.** Kryptografie nur in `crypto.py`, SQL nur in `storage.py`.
+2. **Daten sind selbstbeschreibend.** Jedes gespeicherte Objekt trägt `version` bzw. `alg`-Felder. Neue Verfahren
+   können hinzukommen, alte Daten bleiben lesbar.
+3. **Deterministische Serialisierung.** Hashes und Signaturen werden über kanonisches JSON gebildet
+   (sortierte Schlüssel, keine Leerzeichen, UTF-8, **keine Floats**). Gleiche Daten ergeben immer gleiche Bytes.
+4. **Domain Separation.** Jeder Hash und jede Signatur hat einen Präfix (`privchain/tx/v1`,
+   `privchain/block/v1`, Merkle-Blatt 0x00, Knoten 0x01). So kann eine Signatur nie in einem anderen Kontext gelten.
+5. **Nur echte Erweiterungspunkte.** Dazu gehören die Transaktionstyp-Registry, das Consensus-Interface,
+   der Storage-Vertrag, Migrationen und das `extra`-Feld im Header. Kein spekulativer Code für spätere Phasen.
+
+## Datenmodell
+
+### Transaktion
+```json
+{ "version": 1, "type": "data", "timestamp": 1796094276,
+  "nonce": "<128 bit zufällig>", "sender": "<Ed25519 Public Key>",
+  "payload": {"text": "…"}  |  {"sealed": {kdf, cipher}},
+  "signature": "<Ed25519>", "id": "<SHA-256>" }
+```
+- `id = SHA-256("privchain/tx/v1" ‖ canonical(body))` mit `body` = alle Felder außer id/signature.
+  Die ID enthält die Signatur nicht. Signatur-Malleabilität kann die ID also nicht verändern.
+- `nonce` macht identische Inhalte zu verschiedenen Transaktionen und verhindert Replay (doppelte IDs werden abgelehnt).
+- Zeitstempel nur in Sekunden. Millisekunden würden ein zusätzliches Fingerprinting-Signal liefern.
+- Strenge Validierung: exakter Feldsatz, Hex-Längen, Größenlimit 16 KiB, Text ≤ 4096 Zeichen, KDF-Parameter begrenzt.
+
+### Block
+```json
+{ "header": { "version": 1, "height": 1, "timestamp": …, "prev_hash": …, "merkle_root": …,
+              "tx_count": 2, "consensus": {"type": "poa", "authority": …, "signature": …}, "extra": {} },
+  "hash": "<SHA-256>", "txs": [ … ] }
+```
+- `hash = SHA-256("privchain/block/v1" ‖ canonical(header ohne consensus.signature))`.
+- Der Konsens signiert den Hash. `extra` ist für künftige, versionierte Erweiterungen reserviert und wird mitgehasht.
+- Merkle Tree mit Domain Separation. Ein ungerader Knoten wird **hochgereicht statt dupliziert**
+  (vermeidet die Mehrdeutigkeit aus Bitcoin CVE-2012-2459).
+- Der Genesis-Block (Höhe 0, prev_hash = 0…0) enthält in `extra` die Konsens-Engine und die Authority-Liste.
+
+### Validierung eines Blocks (`chain.validate_block`)
+Feldsatz und Version → Höhe = Vorgänger + 1 → `prev_hash` = Hash des Vorgängers →
+Zeitstempel ≥ Vorgänger und ≤ jetzt + 120 s → jede Transaktion einzeln (ID, Signatur, Typ) →
+keine doppelte Transaktion in der Kette → Merkle Root → Block-Hash neu berechnet → Konsenssignatur.
+`validate_chain` macht das für jeden Block aus den **rohen gespeicherten Daten** und vergleicht zusätzlich den
+Genesis-Hash mit dem in `node.json` gepinnten Wert.
+
+## Module
+| Modul | Aufgabe | Erweiterung |
+|---|---|---|
+| `crypto.py` | SHA-256, Ed25519, Argon2id, AES-256-GCM, CSPRNG | neue Algorithmen über neue `alg`-Werte |
+| `serialize.py` | kanonisches JSON | – |
+| `tx.py` | Transaktionen, Adressen, Typ-Registry | `@register_type` |
+| `block.py` | Header-Hash, Merkle Root | `extra`, `BLOCK_VERSION` |
+| `consensus.py` | `Consensus`-Interface, `ProofOfAuthority` | neue Klasse + `ENGINES` |
+| `chain.py` | Genesis, Mempool, Blockproduktion, Validierung | – |
+| `storage.py` | SQLite, Migrationen, Backup | anderer Backend mit gleichen Methoden |
+| `wallet.py` | verschlüsselter Key-Store | neue Formatversion |
+| `explorer.py`, `static/` | lokale Lese-API und Web-UI | – |
+| `cli.py`, `node.py` | Bedienung, Datenverzeichnis | – |
+
+## Speicherung
+SQLite mit `PRAGMA synchronous=FULL`. Blöcke werden als kanonisches JSON gespeichert. Die Tabelle `txs` ist nur
+ein Index (ID → Block, Position), keine zweite Wahrheit. Ein Block wird zusammen mit seinem Index und der
+Entfernung aus dem Mempool in **einer** Transaktion geschrieben. Die Kette lässt sich mit jedem SQLite-Werkzeug
+einsehen und mit `privchain validate` unabhängig vom Webinterface prüfen. Das Schema ist über
+`PRAGMA user_version` versioniert. Eine Datenbank aus einer neueren Softwareversion wird abgelehnt.
+
+## Konsens (v1): Proof of Authority
+Ein Node, ein Authority-Schlüssel. Nur Blöcke mit gültiger Signatur eines in Genesis eingetragenen Schlüssels sind gültig.
+**Grenzen:** keine Byzantine Fault Tolerance, keine Ausfallsicherheit. Wer den Authority-Schlüssel und das
+Passwort hat, kann eine **neue** alternative Kette ab einem beliebigen Block signieren. Gegen das Umschreiben
+eines einzelnen Blocks schützt dann nur noch die Hash-Verkettung. Ein komplett neu signierter Ast ab Block N
+wird nur durch ein externes Backup oder (später) andere Nodes erkannt. Für ein späteres Netzwerk geeignet:
+Multi-Authority-PoA mit Rotation, danach BFT (z. B. Tendermint-artig). PoS ergibt erst mit einem Token Sinn.
+
+## Netzwerk (vorbereitet, nicht implementiert)
+Getrennte Konsens-, Validierungs- und Speicherschichten bedeuten: Ein Netzwerkmodul muss nur Blöcke und
+Transaktionen übertragen und über `Blockchain.submit` bzw. `validate_block` einspeisen. Geplant sind
+verschlüsselte Verbindungen (Noise-Protokoll oder TLS 1.3 mit Node-Schlüsseln), optional Tor/I2P und kein zentraler
+Bootstrap-Server (manuelle Peer-Liste). Dafür gibt es bewusst noch keinen Platzhaltercode.

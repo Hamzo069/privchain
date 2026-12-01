@@ -1,0 +1,196 @@
+# PrivChain 1.1
+
+Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft vollständig lokal,
+ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
+
+**Was Version 1.0 kann (alles implementiert und getestet):**
+
+- Genesis-Block, Blöcke, signierte Transaktionen, Merkle Trees, Hash-Verkettung
+- Proof-of-Authority-Konsens (der lokale Node-Schlüssel signiert jeden Block, kein energieintensives PoW)
+- vollständige Validierung der Kette und Erkennung jeder Manipulation (inkl. `tamper-demo`)
+- verschlüsselte Wallets (Argon2id + AES-256-GCM), neue Einmal-Adresse pro Transaktion
+- optional verschlüsselte Transaktionsinhalte
+- SQLite-Speicher mit Migrationen, Backup, validiertem Restore und Integritätsprüfung
+- lokaler, nur lesender Web-Explorer (Dashboard, Block- und Transaktionsansicht)
+
+**Noch nicht implementiert** (bewusst, siehe [Roadmap](#roadmap)): P2P-Netzwerk, schreibende REST-API,
+Token/Kontostände, Smart Contracts, Plugin-Loader, Zero-Knowledge-Proofs.
+
+---
+
+## Desktop-App (Windows)
+
+Die einfachste Variante ohne Python und PowerShell:
+
+1. Unter **Releases** auf GitHub die Datei `PrivChain-Setup-<version>.exe` herunterladen.
+2. Doppelklicken. Windows zeigt beim ersten Mal ggf. „Der Computer wurde durch Windows geschützt“, weil die
+   App kein kostenpflichtiges Microsoft-Code-Zertifikat hat. Dann: **Weitere Informationen → Trotzdem ausführen**.
+3. Die Installation braucht keine Administratorrechte. Danach startest du die App über die Desktop-Verknüpfung „PrivChain“.
+4. Beim ersten Start legst du zwei Passwörter fest. Danach erledigst du alles im Fenster: Transaktionen,
+   Blöcke, Entschlüsseln, Backup, Einstellungen.
+
+**Wo liegen die Daten?** In `%LOCALAPPDATA%\PrivChain\data`, Backups in `%LOCALAPPDATA%\PrivChain\backups`.
+Updates und Deinstallation fassen diese Ordner nicht an.
+
+**Bestehende Kette aus der PowerShell-Variante übernehmen:** *vor* der Einrichtung in der App (App einmal
+schließen) in PowerShell:
+```powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\PrivChain\data"
+Copy-Item "C:\Pfad\zu\privchain-data\*" "$env:LOCALAPPDATA\PrivChain\data\"
+```
+
+### Automatische Updates
+- Beim ersten Start fragt die App, ob sie bei GitHub nach Updates suchen darf. Ohne Zustimmung gibt es **keine** Verbindung.
+- Gibt es eine neue Version, zeigt die App einen Hinweis. Installiert wird erst nach deinem Klick.
+- Jedes Update ist mit einem Ed25519-Schlüssel signiert. Die App installiert nur Dateien, deren Signatur zum
+  eingebauten öffentlichen Schlüssel passt, und nur neuere Versionen.
+- Was GitHub sieht: deine IP-Adresse beim Abruf. Sonst wird nichts übertragen.
+
+### Neue Version veröffentlichen (für Entwickler)
+Einmalig:
+1. `python tools/make_update_key.py` auf deinem PC ausführen. Den privaten Schlüssel als GitHub-Secret
+   `UPDATE_SIGNING_KEY` speichern (Repository → Settings → Secrets and variables → Actions) und zusätzlich im
+   Passwortmanager. **Geht er verloren, bekommen installierte Apps keine automatischen Updates mehr.**
+2. Auf dem GitHub-Konto Zwei-Faktor-Anmeldung aktivieren. Wer das Konto übernimmt, kann Updates signieren.
+
+Pro Release: Version in `pyproject.toml` und `privchain/__init__.py` erhöhen, committen, Tag pushen:
+```bash
+git tag v1.1.0 && git push origin v1.1.0
+```
+GitHub Actions testet, baut `PrivChain.exe`, erstellt den Installer, signiert ihn und veröffentlicht das Release.
+
+## Voraussetzungen
+
+- Windows 11 (oder Linux/macOS)
+- Python **3.11 oder neuer** (`py --version` in PowerShell). Download: python.org, beim Setup „Add to PATH“ anhaken.
+- Einzige Abhängigkeit: [`cryptography`](https://cryptography.io) ≥ 44 (OpenSSL-basiert, wird automatisch installiert)
+
+## Installation (Windows PowerShell)
+
+```powershell
+cd C:\Pfad\zu\privchain
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1      # bei Fehler: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install -e .
+```
+
+Die virtuelle Umgebung `.venv` hält alles im Projektordner, dein System-Python bleibt unverändert.
+Deinstallation: den Ordner löschen.
+
+## Start in 5 Befehlen
+
+```powershell
+privchain init                                   # Schlüssel + Genesis-Block (fragt 2 Passwörter)
+privchain tx add --text "Meine erste Transaktion"  # signieren, in den Mempool
+privchain block create                           # Block erzeugen (Node-Passwort)
+privchain validate                               # gesamte Kette prüfen
+privchain explorer                               # http://127.0.0.1:8765/ im Browser öffnen
+```
+
+Statt `privchain` geht immer auch `python -m privchain`.
+
+## Nutzung
+
+| Befehl | Zweck |
+|---|---|
+| `privchain init` | Datenverzeichnis anlegen: Node-Schlüssel, Wallet, Genesis-Block |
+| `privchain status` | Höhe, Anzahl Transaktionen, Genesis, letzter Block, DB-Info |
+| `privchain tx add --text "…"` / `--file datei.txt` | Datentransaktion erstellen (neue Einmal-Adresse) |
+| `privchain tx add --text "…" --encrypt` | Inhalt mit Passphrase verschlüsseln |
+| `privchain tx add --text "…" --from-address pc1…` | bewusst eine bestehende Adresse wiederverwenden |
+| `privchain tx show <id> [--decrypt]` | Transaktion anzeigen, ggf. entschlüsseln |
+| `privchain block create` | wartende Transaktionen in einen neuen Block aufnehmen |
+| `privchain block show <höhe\|hash>` | Block als JSON |
+| `privchain validate` | Kette + Datenbank prüfen (Exit-Code 0 = gültig, 2 = ungültig) |
+| `privchain tamper-demo` | manipuliert eine **Kopie** der Kette und zeigt die Erkennung |
+| `privchain backup [ziel]` | Kette + verschlüsselte Wallets + node.json sichern |
+| `privchain restore <ordner>` | Backup prüfen und nur bei Gültigkeit wiederherstellen |
+| `privchain wallet list` / `new-address` / `change-password [--node]` | Wallet-Verwaltung |
+| `privchain explorer [--port 8765]` | Web-Explorer, nur auf 127.0.0.1, nur lesend |
+| `privchain-app` | Desktop-App aus dem Quellcode starten (`pip install -e ".[app]"`) |
+
+## Konfiguration
+
+| Einstellung | Standard | Beschreibung |
+|---|---|---|
+| `--data-dir` / `PRIVCHAIN_DATA` | `.\privchain-data` | Datenverzeichnis |
+| `PRIVCHAIN_NODE_PASSWORD` | – | Node-Passwort für Skripte (sonst interaktive Abfrage) |
+| `PRIVCHAIN_WALLET_PASSWORD` | – | Wallet-Passwort für Skripte |
+
+Die Passwort-Variablen sind nur eine Bequemlichkeit für Automatisierung. Andere Prozesse desselben
+Benutzers können sie lesen. Für den Alltag die interaktive Abfrage nutzen.
+
+Inhalt des Datenverzeichnisses:
+
+| Datei | Inhalt | Schutz |
+|---|---|---|
+| `chain.db` | Blockchain (SQLite) | Integrität durch Hashes und Signaturen |
+| `node.wallet` | Authority-Schlüssel (signiert Blöcke) | Argon2id + AES-256-GCM |
+| `user.wallet` | deine Transaktionsschlüssel | Argon2id + AES-256-GCM, **auch Adressen verschlüsselt** |
+| `node.json` | gepinnter Genesis-Hash | erkennt eine komplett ausgetauschte Kette |
+
+## Architektur (Kurzfassung)
+
+```
+cli.py ──► chain.py (Blockchain-Engine) ──► storage.py (SQLite, austauschbar)
+  │           │  ├─► block.py   (Header, Merkle Tree, Block-Hash)
+  │           │  ├─► tx.py      (Transaktionen, Typ-Registry)
+  │           │  └─► consensus.py (Consensus-Interface, PoA)
+  │           └────► crypto.py  (einziges Modul mit Kryptografie)
+  ├─► wallet.py (verschlüsselter Key-Store)
+  └─► explorer.py + static/ (nur lesend, nur localhost)
+```
+
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Sicherheit und Privatsphäre
+
+- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): Angreifer, Schutzziele, **Grenzen der Anonymität**
+- [docs/SECURITY.md](docs/SECURITY.md): Sicherheitsarchitektur, Checkliste, Dependency-Audit, Testkonzept
+
+Kurz: Keine Telemetrie, keine Logs von Anfragen, keine externen Verbindungen. Private Schlüssel liegen
+nie unverschlüsselt auf der Platte und erscheinen nie in Logs. Jede Transaktion nutzt standardmäßig einen
+neuen Schlüssel. **Die Blockchain ist pseudonym, nicht anonym:** Klartext-Inhalte sind für jeden lesbar,
+der die Datenbank hat.
+
+## Entwicklung und Tests
+
+```powershell
+python -m unittest discover -s tests -t . -v
+```
+
+44 Tests decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
+Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockkette,
+sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Kette, Backup/Restore,
+Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
+die Schreib-API der App (Token, CSRF, falsche Passwörter) und den Updater (Signatur, Downgrade, manipulierte Datei).
+
+Erweitern:
+- **Neuer Transaktionstyp:** in `tx.py` eine Funktion mit `@register_type("name")` anlegen, die den Payload validiert.
+- **Neuer Konsens:** Klasse mit `describe/sign/verify` von `Consensus` ableiten und in `ENGINES` eintragen.
+- **Schemaänderung:** neuen SQL-String an `MIGRATIONS` anhängen (bestehende nie ändern).
+
+## Troubleshooting
+
+| Problem | Lösung |
+|---|---|
+| `privchain` wird nicht gefunden | venv aktivieren oder `python -m privchain` verwenden |
+| `Activate.ps1 cannot be loaded` | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
+| `error: wrong password or corrupted data` | falsches Passwort. Ohne Passwort ist ein Wallet nicht wiederherstellbar. |
+| `no chain in … run privchain init` | falsches `--data-dir` oder noch nicht initialisiert |
+| Port 8765 belegt | `privchain explorer --port 8800` |
+| `validate` meldet Fehler | `privchain restore <backup-ordner>`. Die alte DB bleibt als `chain.db.before-restore` erhalten. |
+| `block timestamp too far in the future` | Systemuhr prüfen |
+
+## Roadmap
+
+| Phase | Stand |
+|---|---|
+| 1 Fundament (Core, Genesis, Blöcke, Tx, Validierung, Speicher, Tests) | ✅ fertig |
+| 2 Explorer | ✅ fertig (nur lesend) |
+| 3 Wallet | ✅ Grundfunktionen (Schlüssel, Adressen, Signaturen, verschlüsselte Speicherung, Backup). Offen: Kontostände (erst mit Token-Typ sinnvoll), Mnemonic-Recovery |
+| 4 API | ✅ Lese-API. Schreib-API nur für die Desktop-App (Sitzungs-Token, ein Vorgang gleichzeitig). Offen: dauerhafte API-Schlüssel für fremde Programme |
+| Desktop-App + Updates | ✅ Windows-Installer, eigenes Fenster, signierte Opt-in-Updates über GitHub Releases |
+| 5 Netzwerk | ⏳ nicht implementiert. Konsens und Speicher sind dafür schon getrennt. |
+| 6 Privacy | ⏳ Analyse in THREAT_MODEL.md. Offen: Tor/I2P-Transport, Confidential Transactions, ZK-Proofs |
+| 7 Token, Smart Contracts, Identitäten, Plugins | ⏳ nicht implementiert |

@@ -1,0 +1,54 @@
+# Threat Model (v1.0)
+
+## Schutzgüter
+1. Integrität der Blockchain-Daten
+2. Vertraulichkeit privater Schlüssel
+3. Vertraulichkeit verschlüsselter Transaktionsinhalte
+4. Unverknüpfbarkeit von Transaktionen und Identität (Pseudonymität)
+5. Verfügbarkeit der lokalen Daten (Backup)
+
+## Systemgrenze v1
+Ein Rechner, ein Node, kein Netzwerk. Der Explorer lauscht nur auf 127.0.0.1.
+Die Software baut **keine einzige ausgehende Verbindung** auf.
+
+## Angreifer und Bewertung
+
+| # | Angreifer / Risiko | v1-Status | Maßnahme / Grenze |
+|---|---|---|---|
+| 1 | Netzwerkbeobachter | entfällt | kein Netzwerkverkehr. Explorer nur auf loopback. |
+| 2 | Betreiber anderer Nodes | entfällt | keine anderen Nodes. Ab Phase 5: Validierung jedes empfangenen Blocks, keine Vertrauensannahmen. |
+| 3 | Zugriff auf Netzwerkverkehr | entfällt (lokal) | Explorer: Host-Header-Prüfung gegen DNS-Rebinding, strikte CSP, nur lesend. Lokaler HTTP-Verkehr ist unverschlüsselt (loopback). |
+| 4 | Zugriff auf die lokale Datenbank | **teilweise** | **Lesen:** Klartext-Payloads, Zeitstempel und Public Keys sind sichtbar. Verschlüsselte Payloads nicht. **Schreiben:** jede Änderung wird von `validate` erkannt. Ein kompletter Austausch der Kette wird durch den gepinnten Genesis-Hash erkannt. |
+| 5 | Malware auf dem PC | **nicht abgedeckt** | Malware mit Benutzerrechten kann Tastatureingaben (Passwörter) mitlesen und dann Schlüssel nutzen. Keine Software auf demselben Konto kann das verhindern. Gegenmaßnahmen: aktuelles System, separates Benutzerkonto, künftig Hardware-Wallet-Anbindung. |
+| 6 | Kompromittierte Wallet-Datei | gut geschützt | Argon2id (64 MiB, t=3) + AES-256-GCM. Auch Adressen und Labels sind verschlüsselt. Schutz hängt an der Passwortstärke (min. 8 Zeichen erzwungen, lange Passphrase empfohlen). |
+| 7 | Korrelation von Transaktionen | reduziert | neue Einmal-Adresse pro Transaktion (Standard), zufällige Nonce. **Grenze:** Zeitpunkt, Block, Inhalt und Schreibstil können trotzdem verknüpfen. |
+| 8 | Metadatenanalyse | reduziert | Zeitstempel nur sekundengenau, keine IP, keine Node-ID in Transaktionen, keine Logs. Payload-Größe ist sichtbar, auch bei Verschlüsselung. |
+| 9 | Identitätsverknüpfung | reduziert | keine Namensfelder (strenge Feldvalidierung lehnt unbekannte Felder ab). Node-Schlüssel und Nutzer-Wallet sind getrennt. **Grenze:** Was der Nutzer in `--text` schreibt, steht dauerhaft in der Kette. |
+| 10 | Manipulation von Blockchain-Daten | geschützt | Hash-Kette, Merkle Root, Ed25519-Signaturen, Genesis-Pin. Getestet in `tests/test_chain.py`. |
+| 11 | Kompromittierter Schlüssel | teilweise | **Nutzerschlüssel:** Einmal-Schlüssel begrenzen den Schaden auf eine Transaktion. **Authority-Schlüssel:** Angreifer kann neue Blöcke signieren. Abhilfe in v1: Passwort ändern und aus einem Backup prüfen. Echte Rotation und Widerruf brauchen Multi-Authority-Konsens (Phase 5). |
+| 12 | Supply Chain | minimiert | genau eine Laufzeitabhängigkeit (`cryptography`, PyCA, OpenSSL), dazu `pywebview` nur in der Desktop-App. Explorer ohne CDN, Fonts oder externe Skripte. Updates nur signiert und nach Zustimmung. **Grenze:** Wer das GitHub-Konto mit dem Signatur-Secret übernimmt, kann Updates signieren, deshalb 2FA. Siehe SECURITY.md. |
+
+## Was an Anonymität erreichbar ist und was nicht
+
+**Erreicht:** Pseudonymität. Transaktionen tragen keine Namen. Standardmäßig hat jede Transaktion einen eigenen,
+nicht wiederverwendeten Schlüssel. Die Wallet-Datei verrät nicht, welche Adressen zusammengehören.
+Verschlüsselte Payloads sind ohne Passphrase nicht lesbar.
+
+**Nicht erreicht und nicht versprochen:**
+- **Keine absolute Anonymität.** Inhalte, Zeitpunkte und Größen bleiben sichtbar und können korreliert werden.
+- Bei einem einzelnen Node ist der Betreiber trivialerweise der Urheber aller Blöcke.
+- Wer die Wallet-Datei **und** das Passwort hat, sieht alle eigenen Adressen.
+- Daten in einer Blockchain sind praktisch **nicht löschbar**. Personenbezogene Daten gehören nicht hinein,
+  auch nicht verschlüsselt (Verschlüsselung kann in Zukunft gebrochen werden, z. B. durch schwache Passphrasen).
+- In einem künftigen Netzwerk verrät die IP-Adresse beim Senden mehr als jede Adresse in der Kette.
+  Dagegen hilft erst ein Transport über Tor/I2P oder ein Dandelion++-artiges Weiterleitungsverfahren (Phase 6).
+
+## Bewertung künftiger Privacy-Technologien (Phase 6)
+| Technologie | Nutzen | Risiko / Aufwand | Empfehlung |
+|---|---|---|---|
+| Tor/I2P-Transport | verbirgt IP-Adressen | gering, etablierte Software | **als Erstes**, sobald Netzwerk existiert |
+| Dandelion++ | erschwert Ursprungsbestimmung | mittel | mit Netzwerk-Phase |
+| Confidential Transactions (Pedersen + Bulletproofs) | verbirgt Beträge | hoch, braucht Token-Modell | erst nach Token. Nur mit auditierten Bibliotheken (z. B. dalek). |
+| zk-SNARKs/STARKs | Nachweise ohne Offenlegung | sehr hoch, Trusted Setup bzw. Performance | nur für klar definierte Nachweise. Bibliotheken: arkworks, halo2. |
+| Selektive Offenlegung (BBS+ / SD-JWT) | Identitätsnachweise | mittel | mit Identity-Phase |
+| Ring-/Stealth-Adressen | Empfänger-Unverknüpfbarkeit | hoch | prüfen, wenn Überweisungen existieren |

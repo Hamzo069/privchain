@@ -1,0 +1,109 @@
+"""Crypto engine. The ONLY module that touches cryptographic primitives.
+
+All algorithms come from the audited `cryptography` package (OpenSSL backend).
+Every stored artefact names its algorithm ("alg" fields), so new algorithms can be added
+here and old data stays readable. No self-made cryptography.
+
+  hashing      SHA-256
+  signatures   Ed25519
+  KDF          Argon2id (RFC 9106)
+  encryption   AES-256-GCM (authenticated)
+  randomness   OS CSPRNG via `secrets`
+"""
+import hashlib
+import secrets
+
+from cryptography.exceptions import InvalidSignature, InvalidTag
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
+
+# RFC 9106 §4, second recommended option: t=3, 64 MiB, p=4.
+DEFAULT_KDF = {"t": 3, "m": 65536, "p": 4}
+# Upper bounds when opening data we did not create (e.g. an encrypted payload from the chain),
+# so a crafted box cannot make us allocate unbounded memory.
+_KDF_LIMITS = {"t": (1, 10), "m": (8, 1 << 20), "p": (1, 16)}
+
+
+class CryptoError(Exception):
+    pass
+
+
+def sha256(data: bytes) -> bytes:
+    return hashlib.sha256(data).digest()
+
+
+def random_bytes(n: int) -> bytes:
+    return secrets.token_bytes(n)
+
+
+class SigningKey:
+    """Ed25519 private key. repr/str never reveal key material (log safety)."""
+    __slots__ = ("_k",)
+
+    def __init__(self, raw: bytes | None = None):
+        self._k = Ed25519PrivateKey.from_private_bytes(raw) if raw else Ed25519PrivateKey.generate()
+
+    @property
+    def public_hex(self) -> str:
+        return self._k.public_key().public_bytes_raw().hex()
+
+    def sign(self, msg: bytes) -> str:
+        return self._k.sign(msg).hex()
+
+    def raw(self) -> bytes:
+        return self._k.private_bytes_raw()
+
+    def __repr__(self):
+        return f"SigningKey(pub={self.public_hex[:12]}…, priv=<redacted>)"
+
+    __str__ = __repr__
+
+
+def verify(pub_hex: str, sig_hex: str, msg: bytes) -> bool:
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(pub_hex)).verify(bytes.fromhex(sig_hex), msg)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
+def check_kdf_params(kdf: dict) -> None:
+    if kdf.get("alg", "argon2id") != "argon2id":
+        raise CryptoError("unsupported KDF")
+    for name, (lo, hi) in _KDF_LIMITS.items():
+        v = kdf.get(name)
+        if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+            raise CryptoError(f"KDF parameter {name} out of range")
+    if kdf["m"] < 8 * kdf["p"]:
+        raise CryptoError("KDF memory too small for lanes")
+
+
+def _derive(password: str, salt: bytes, kdf: dict) -> bytes:
+    check_kdf_params(kdf)
+    return Argon2id(salt=salt, length=32, iterations=kdf["t"], lanes=kdf["p"],
+                    memory_cost=kdf["m"]).derive(password.encode("utf-8"))
+
+
+def seal(password: str, plaintext: bytes, aad: bytes = b"", kdf: dict | None = None) -> dict:
+    """Password-based authenticated encryption: Argon2id -> AES-256-GCM."""
+    if not password:
+        raise CryptoError("empty password")
+    kdf = dict(kdf or DEFAULT_KDF)
+    salt, nonce = random_bytes(16), random_bytes(12)
+    ct = AESGCM(_derive(password, salt, kdf)).encrypt(nonce, plaintext, aad)
+    return {"kdf": {"alg": "argon2id", "salt": salt.hex(), "t": kdf["t"], "m": kdf["m"], "p": kdf["p"]},
+            "cipher": {"alg": "aes-256-gcm", "nonce": nonce.hex(), "ct": ct.hex()}}
+
+
+def open_sealed(password: str, box: dict, aad: bytes = b"") -> bytes:
+    try:
+        kdf, c = box["kdf"], box["cipher"]
+        if c["alg"] != "aes-256-gcm":
+            raise CryptoError("unsupported cipher")
+        key = _derive(password, bytes.fromhex(kdf["salt"]), kdf)
+        return AESGCM(key).decrypt(bytes.fromhex(c["nonce"]), bytes.fromhex(c["ct"]), aad)
+    except InvalidTag:
+        raise CryptoError("wrong password or corrupted data") from None
+    except (KeyError, TypeError, ValueError) as e:
+        raise CryptoError(f"malformed encrypted box: {e}") from None

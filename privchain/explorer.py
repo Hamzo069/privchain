@@ -1,0 +1,306 @@
+"""Local, read-only block explorer (stdlib HTTP server).
+
+Security properties:
+  * binds to loopback only; refuses other addresses
+  * rejects foreign Host headers (DNS-rebinding protection)
+  * read-only by default: database opened in SQLite read-only mode, only GET is served
+  * write actions (desktop app only) require a random per-session token in the
+    X-PrivChain-Token header. A custom header cannot be sent cross-origin without a CORS
+    preflight, which this server never grants -> no CSRF from other websites.
+  * no external resources (strict CSP), no cookies, no logging of request details
+"""
+import hmac
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import __version__, node, updater
+from . import tx as txm
+from .chain import Blockchain, ValidationError
+from .crypto import CryptoError
+from .node import DataDir
+from .storage import SQLiteStorage, StorageError
+from .wallet import Wallet, WalletError
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/style.css": ("style.css", "text/css")}
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+MAX_BODY = 64 * 1024
+USER_ERRORS = (ValidationError, WalletError, CryptoError, StorageError, txm.TxError,
+               updater.UpdateError, FileExistsError)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                               "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
+def block_summary(b: dict) -> dict:
+    h = b["header"]
+    return {"height": h["height"], "hash": b["hash"], "timestamp": h["timestamp"], "tx_count": h["tx_count"]}
+
+
+def tx_view(t: dict, height) -> dict:
+    return {"tx": t, "status": "confirmed" if height is not None else "pending", "block_height": height,
+            "signature_valid": txm.signature_valid(t), "sender_address": txm.address(t["sender"]),
+            "encrypted": isinstance(t.get("payload"), dict) and "sealed" in t["payload"]}
+
+
+class Api:
+    def __init__(self, data_dir: DataDir):
+        self.dd = data_dir
+
+    def _store(self):
+        return SQLiteStorage(self.dd.db, readonly=True)
+
+    def handle(self, path: str, query: dict):
+        """Returns (status, payload)."""
+        if not self.dd.initialized:
+            if path == "/api/status":
+                return 200, {"initialized": False, "version": __version__}
+            return 409, {"error": "chain not initialized"}
+        s = self._store()
+        try:
+            chain = Blockchain(s)
+            if path == "/api/status":
+                height = s.height()
+                latest = s.get_block(height) if height >= 0 else None
+                return 200, {
+                    "initialized": True, "version": __version__, "height": height, "blocks": height + 1,
+                    "transactions": s.tx_count(), "pending": s.mempool_count(),
+                    "genesis_hash": chain.genesis["hash"] if height >= 0 else None,
+                    "genesis_pinned": self.dd.config().get("genesis_hash"),
+                    "latest": block_summary(latest) if latest else None,
+                    "consensus": "Proof of Authority (single local authority)",
+                    "network": {"mode": "local-only", "peers": 0, "nodes": 1,
+                                "note": "P2P networking is not implemented in v1"},
+                    "database": {"engine": "SQLite", "schema_version": s.schema_version(),
+                                 "size_bytes": s.size_bytes(), "integrity": s.integrity_check()},
+                    "tx_types": txm.registered_types(),
+                }
+            if path == "/api/validate":
+                return 200, chain.validate_chain(self.dd.config().get("genesis_hash"))
+            if path == "/api/blocks":
+                limit = min(max(_int(query, "limit", 20), 1), 100)
+                before = min(_int(query, "before", s.height() + 1), s.height() + 1)
+                heights = range(before - 1, max(before - limit, 0) - 1, -1)
+                return 200, {"blocks": [block_summary(s.get_block(h)) for h in heights]}
+            m = re.fullmatch(r"/api/block/(\d{1,12}|[0-9a-f]{64})", path)
+            if m:
+                key = m.group(1)
+                b = s.get_block_by_hash(key) if HEX64.match(key) else s.get_block(int(key))
+                if b is None:
+                    return 404, {"error": "block not found"}
+                b = dict(b)
+                b["txs"] = [{"id": t["id"], "type": t["type"], "timestamp": t["timestamp"]} for t in b["txs"]]
+                return 200, b
+            m = re.fullmatch(r"/api/tx/([0-9a-f]{64})", path)
+            if m:
+                found = s.get_tx(m.group(1))
+                return (404, {"error": "transaction not found"}) if found is None else (200, tx_view(*found))
+            return 404, {"error": "not found"}
+        finally:
+            s.close()
+
+
+class WriteApi:
+    """Mutating actions for the desktop app. All calls are serialized by one lock."""
+
+    def __init__(self, data_dir: DataDir, backup_root: Path, on_install=None):
+        self.dd, self.backup_root, self.on_install = data_dir, Path(backup_root), on_install
+        self.lock = threading.Lock()
+        self._pending_update = None
+
+    def handle(self, path: str, body: dict):
+        with self.lock:
+            fn = {"/api/init": self.init, "/api/tx": self.add_tx, "/api/block": self.block,
+                  "/api/decrypt": self.decrypt, "/api/backup": self.backup,
+                  "/api/settings": self.settings, "/api/update/check": self.update_check,
+                  "/api/update/install": self.update_install}.get(path)
+            if fn is None:
+                return 404, {"error": "not found"}
+            try:
+                return 200, fn(body)
+            except USER_ERRORS as e:
+                return 400, {"error": str(e)}
+            except OSError as e:  # network errors during update etc.
+                return 502, {"error": f"{type(e).__name__}: {e}"}
+
+    def _store(self):
+        if not self.dd.initialized:
+            raise ValidationError("chain not initialized")
+        return SQLiteStorage(self.dd.db)
+
+    def init(self, b):
+        return {"genesis": node.initialize(self.dd, _str(b, "node_password"), _str(b, "wallet_password"))}
+
+    def add_tx(self, b):
+        text = _str(b, "text")
+        payload = {"text": text}
+        if b.get("passphrase"):
+            if len(b["passphrase"]) < 8:
+                raise WalletError("passphrase must have at least 8 characters")
+            payload = txm.seal_text(_str(b, "passphrase"), text)
+        txm._validate_data(payload)  # fail before touching the wallet
+        wallet = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        key = wallet.new_key("one-time")  # privacy default: fresh key per transaction
+        s = self._store()
+        try:
+            t = txm.create(key, "data", payload)
+            Blockchain(s).submit(t)
+        finally:
+            s.close()
+        return {"id": t["id"], "address": txm.address(key.public_hex)}
+
+    def block(self, b):
+        authority = Wallet.load(self.dd.node_key, _str(b, "node_password")).first_key()
+        s = self._store()
+        try:
+            blk = Blockchain(s).produce_block(authority)
+        finally:
+            s.close()
+        return {"height": blk["header"]["height"], "hash": blk["hash"], "tx_count": blk["header"]["tx_count"]}
+
+    def decrypt(self, b):
+        s = self._store()
+        try:
+            found = s.get_tx(_str(b, "id"))
+        finally:
+            s.close()
+        if not found or "sealed" not in found[0]["payload"]:
+            raise ValidationError("no encrypted transaction with this id")
+        return {"text": txm.open_text(_str(b, "passphrase"), found[0]["payload"])}
+
+    def backup(self, b):
+        s = self._store()
+        try:
+            return {"path": str(node.backup(self.dd, self.backup_root / node.backup_name(), s))}
+        finally:
+            s.close()
+
+    def settings(self, b):
+        if "update_check" in b:
+            if not isinstance(b["update_check"], bool):
+                raise ValidationError("update_check must be true or false")
+            self.dd.update_config(update_check=b["update_check"])
+        return {"update_check": self.dd.config().get("update_check"),
+                "updates_configured": bool(updater.UPDATE_PUBKEY), "data_dir": str(self.dd.root),
+                "backup_dir": str(self.backup_root)}
+
+    def update_check(self, b):
+        self._pending_update = info = updater.check()
+        return {k: info[k] for k in ("current", "latest", "available", "notes")}
+
+    def update_install(self, b):
+        if not self._pending_update or not self._pending_update.get("available"):
+            raise updater.UpdateError("no update available – check first")
+        if self.on_install is None:
+            raise updater.UpdateError("self-update is only available in the installed app")
+        path = updater.download_verified(self._pending_update)
+        self.on_install(path)
+        return {"installing": self._pending_update["latest"]}
+
+
+def _str(body, name) -> str:
+    v = body.get(name)
+    if not isinstance(v, str) or not v:
+        raise ValidationError(f"missing field {name!r}")
+    return v
+
+
+def _int(query, name, default):
+    try:
+        return int(query.get(name, [default])[0])
+    except (TypeError, ValueError):
+        return default
+
+
+def make_handler(api: Api, port: int, write: WriteApi | None = None, token: str | None = None):
+    allowed_hosts = {f"{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]")}
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "privchain"
+        sys_version = ""
+
+        def log_message(self, *args):  # privacy: no access log
+            pass
+
+        def _send(self, status, body: bytes, ctype):
+            self.send_response(status)
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in SECURITY_HEADERS.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, status, obj):
+            self._send(status, json.dumps(obj).encode(), "application/json")
+
+        def do_GET(self):
+            if self.headers.get("Host") not in allowed_hosts:
+                return self._json(403, {"error": "forbidden host"})
+            url = urlparse(self.path)
+            if url.path in STATIC:
+                name, ctype = STATIC[url.path]
+                return self._send(200, files("privchain").joinpath("static", name).read_bytes(), ctype)
+            if url.path.startswith("/api/"):
+                try:
+                    status, obj = api.handle(url.path, parse_qs(url.query))
+                except Exception as e:  # never leak a traceback to the client
+                    status, obj = 500, {"error": type(e).__name__}
+                return self._json(status, obj)
+            return self._json(404, {"error": "not found"})
+
+        def do_POST(self):
+            if self.headers.get("Host") not in allowed_hosts:
+                return self._json(403, {"error": "forbidden host"})
+            if write is None or not token:
+                return self._json(405, {"error": "read-only explorer"})
+            if not hmac.compare_digest(self.headers.get("X-PrivChain-Token", ""), token):
+                return self._json(403, {"error": "invalid session token"})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self._json(415, {"error": "JSON required"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if not 0 <= length <= MAX_BODY:
+                return self._json(413, {"error": "body too large"})
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self._json(400, {"error": "invalid JSON"})
+            try:
+                status, obj = write.handle(urlparse(self.path).path, body)
+            except Exception as e:  # never leak a traceback
+                status, obj = 500, {"error": type(e).__name__}
+            self._json(status, obj)
+
+        def _deny(self):
+            self._json(405, {"error": "method not allowed"})
+
+        do_PUT = do_DELETE = do_PATCH = _deny
+
+    return Handler
+
+
+def make_server(data_dir: DataDir, host: str = "127.0.0.1", port: int = 8765,
+                write: WriteApi | None = None, token: str | None = None) -> ThreadingHTTPServer:
+    if host not in LOOPBACK:
+        raise ValueError("the explorer only binds to loopback addresses")
+    if write is not None and (not token or len(token) < 32):
+        raise ValueError("write access needs a strong session token")
+    srv = ThreadingHTTPServer((host, port), None)
+    srv.RequestHandlerClass = make_handler(Api(data_dir), srv.server_address[1], write, token)
+    return srv

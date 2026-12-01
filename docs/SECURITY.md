@@ -1,0 +1,89 @@
+# Sicherheitskonzept
+
+## Sicherheitsarchitektur
+| Schicht | Maßnahme |
+|---|---|
+| Kryptografie | nur `cryptography` (PyCA/OpenSSL). Keine Eigenbauten. Algorithmen-IDs in allen Datenformaten. |
+| Hashing | SHA-256 mit Domain Separation (Tx, Block, Merkle-Blatt, Merkle-Knoten) |
+| Signaturen | Ed25519: deterministisch, kein Nonce-Risiko wie bei ECDSA, nicht formbar |
+| Schlüsselspeicher | Argon2id (RFC 9106: t=3, m=64 MiB, p=4) → AES-256-GCM mit AAD. Atomares Schreiben (tmp + fsync + rename), Dateirechte 0600 unter Unix |
+| Schlüssel im Speicher | `SigningKey.__repr__` gibt nie Schlüsselmaterial aus. Kein Logging von Schlüsseln, Passwörtern oder Payloads. |
+| Eingaben | exakte Feldsätze, Hex-Längen, Größenlimits, Typ-Registry, Float-Verbot, begrenzte KDF-Parameter (verhindert Speicher-DoS über präparierte Boxen) |
+| Datenbank | parametrisierte SQL-Statements (keine Injection), atomare Blockschreibvorgänge, `synchronous=FULL`, Explorer öffnet die DB **read-only** |
+| Explorer | bindet nur an loopback, Host-Header-Allowlist (DNS-Rebinding), nur GET, strikte CSP ohne Inline-Skripte, `textContent` statt `innerHTML`, kein Access-Log, keine Fehlerdetails an den Client |
+| Desktop-App | eigenes Fenster (WebView2, private mode), Server nur auf zufälligem loopback-Port. Schreibaktionen nur mit 256-Bit-Sitzungstoken im Header `X-PrivChain-Token` (konstantzeitiger Vergleich). Ein eigener Header erzwingt einen CORS-Preflight, den der Server nie erlaubt, deshalb kein CSRF. Nur `application/json`, Body ≤ 64 KiB, Vorgänge serialisiert. Passwörter werden pro Aktion abgefragt und nicht im Speicher gehalten. |
+| Updates | nur nach Zustimmung (Opt-in), nur HTTPS mit Zertifikatsprüfung. Ed25519-Signatur über Version + SHA-256 der Datei, öffentlicher Schlüssel fest eingebaut, nur neuere Versionen, Größenlimit 200 MB. Ohne eingebauten Schlüssel (Entwickler-Builds) findet keine Verbindung statt. |
+| Backup/Restore | Backup über die SQLite-Backup-API (konsistent), kein Überschreiben. Restore validiert zuerst und behält die alte DB. |
+| Integrität | `privchain validate` = SQLite `integrity_check` + vollständige kryptografische Kettenprüfung + Genesis-Pin |
+
+### Bewusste Entscheidungen
+- **SHA-256 statt SHA-3:** breiter unterstützt, hardwarebeschleunigt, keine bekannte Schwäche. SHA-3 kann über `alg` ergänzt werden.
+- **Kein X25519/HKDF in v1:** Es gibt noch keinen Kanal und keinen Empfänger-Schlüsselaustausch, der es braucht.
+  Kommt mit dem Netzwerk (Noise/TLS) bzw. mit Empfänger-Verschlüsselung.
+- **Kein BIP39-Mnemonic in v1:** Recovery = verschlüsseltes Backup + Passwort. Eine Mnemonic-Phrase wäre ein
+  zweiter, oft schlechter geschützter Zugang. Sie lohnt erst mit deterministischen Wallets (HD).
+- **Schreib-API nur für die eigene App:** Der Token entsteht bei jedem App-Start neu und existiert nur im App-Fenster.
+  Der Explorer aus der CLI bleibt nur lesend. Dauerhafte API-Schlüssel für fremde Programme kommen erst mit Bedarf.
+- **Update-Signaturschlüssel in GitHub Actions:** bequem, aber wer das GitHub-Konto übernimmt, kann Updates signieren.
+  Gegenmaßnahme: Zwei-Faktor-Anmeldung. Strenger, aber aufwendiger wäre lokales Signieren auf einem Offline-PC.
+- **Kein Microsoft-Code-Signing:** kostet jährlich Geld. Folge: SmartScreen-Warnung bei der ersten Installation.
+  Die Integrität der Updates sichert davon unabhängig die eigene Ed25519-Signatur.
+- **Kein Plugin-Loader in v1:** Python kann Plugin-Code nicht wirksam isolieren. Ein Loader für Fremdcode wäre
+  eine Hintertür. Erweiterungen sind Quellcode-Module (Tx-Typen, Konsens). Für echte Isolation ist später
+  WebAssembly (z. B. wasmtime) der richtige Weg, und zwar auch für Smart Contracts.
+
+### Schlüssel-Lebenszyklus
+| Vorgang | Umsetzung |
+|---|---|
+| Erzeugung | Ed25519 über OpenSSL-CSPRNG |
+| Speicherung | nur verschlüsselt (Wallet-Datei) |
+| Backup | `privchain backup` kopiert die verschlüsselten Wallets mit |
+| Recovery | `privchain restore` + Passwort |
+| Rotation | Nutzer: automatisch (Einmal-Schlüssel). Passwort: `wallet change-password` (neues Salt und Nonce). Authority: erst mit Multi-Authority-Konsens möglich. |
+| Widerruf | nicht in v1. Eine Kette kann nichts „vergessen“. Mit Multi-Authority kann Genesis-Governance Schlüssel entfernen. |
+
+## Security Checklist
+- [x] keine selbst erfundene Kryptografie
+- [x] private Schlüssel nie im Klartext auf der Platte
+- [x] keine Schlüssel oder Passwörter in Ausgaben oder Logs (`repr` geschützt, Test vorhanden)
+- [x] Mindestpasswortlänge, Passwortbestätigung bei `init`
+- [x] alle externen Eingaben (Transaktionen, Blöcke, verschlüsselte Boxen, URL-Parameter) validiert und begrenzt
+- [x] parametrisierte SQL-Statements
+- [x] Explorer: nur loopback, nur lesend, Host-Prüfung, CSP, keine externen Ressourcen
+- [x] keine Telemetrie, kein Tracking, keine ausgehenden Verbindungen
+- [x] Backup ohne Überschreiben, Restore nur nach Validierung
+- [x] atomare Schreibvorgänge für Wallets und Blöcke
+- [x] Manipulationserkennung getestet
+- [x] Schreib-API nur mit Sitzungstoken, CSRF-geschützt, getestet
+- [x] Updates nur mit Zustimmung, signiert, ohne Downgrade, getestet
+- [ ] Zwei-Faktor-Anmeldung auf dem GitHub-Konto (Aufgabe des Nutzers)
+- [ ] Festplattenverschlüsselung des Rechners (BitLocker) aktivieren: Aufgabe des Nutzers, schützt Klartext-Payloads in `chain.db`
+- [ ] externes Code-Audit vor jeder Nutzung mit echten Werten
+
+## Dependency Audit
+| Paket | Zweck | Begründung |
+|---|---|---|
+| `cryptography` ≥ 44 | Ed25519, AES-GCM, Argon2id | Python Cryptographic Authority, OpenSSL-Backend, aktiv gepflegt, regelmäßig geprüft |
+| `pywebview` (nur Desktop-App) | natives Fenster über Microsoft WebView2 | verbreitet, BSD-Lizenz. Lädt keine externen Inhalte, die App zeigt nur die lokale Seite. |
+| `pyinstaller`, Inno Setup (nur Build) | .exe und Installer | laufen nur in GitHub Actions, nicht auf deinem PC |
+| Standardbibliothek | sqlite3, http.server, json, hashlib, secrets, argparse | keine Fremdabhängigkeit |
+
+Prüfung auf bekannte Schwachstellen (benötigt Internet):
+```powershell
+pip install pip-audit
+pip-audit
+```
+Empfehlung: `cryptography` regelmäßig aktualisieren (`pip install -U cryptography`), weil es OpenSSL mitbringt.
+
+## Testkonzept
+| Ebene | Inhalt | Datei |
+|---|---|---|
+| Unit | Signaturen, Verschlüsselung, falsche Passwörter, KDF-Limits, Key-Redaction | `tests/test_crypto_wallet.py` |
+| Unit | Serialisierung, Merkle-Eigenschaften, Tx-Validierung und -Manipulation | `tests/test_chain.py` |
+| Integration | Kettenaufbau, Duplikate, fremde Authority, 6 Manipulationsarten, neu signierte Fälschung, ausgetauschte Kette, Zeitstempel, Backup, Read-only, Migrationen | `tests/test_chain.py` |
+| App/Updater | Schreib-API (Ablauf, falsche Passwörter, Token, CSRF, Host), Signaturprüfung, Downgrade, manipulierte Datei, keine Verbindung ohne Schlüssel | `tests/test_app.py` |
+| End-to-End | CLI `init → tx → block → validate → tamper-demo`, Explorer-API, Header, DNS-Rebinding, POST-Verbot | `tests/test_explorer_cli.py` |
+
+Ausführen: `python -m unittest discover -s tests -t . -v`. Die Tests nutzen schwache KDF-Parameter nur für die
+Geschwindigkeit, im Produktivcode gelten immer die RFC-9106-Werte.
+Künftig sinnvoll: Property-based Tests (Hypothesis) für die Validierung, Fuzzing der JSON-Eingaben.

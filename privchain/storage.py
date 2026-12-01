@@ -1,0 +1,151 @@
+"""SQLite storage (v1 backend).
+
+The public methods of `SQLiteStorage` are the storage contract; another backend
+(e.g. RocksDB) implements the same methods. Blocks are stored as their canonical JSON,
+so the database can be inspected and re-verified with any SQLite tool – the `txs`
+table is only an index into the block JSON, not a second source of truth.
+"""
+import shutil
+import sqlite3
+from pathlib import Path
+
+from .serialize import canonical, loads
+
+# Index i = migration to schema version i+1. Append only, never edit an applied migration.
+MIGRATIONS = [
+    """
+    CREATE TABLE blocks (height INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, raw TEXT NOT NULL);
+    CREATE TABLE txs (id TEXT PRIMARY KEY, height INTEGER NOT NULL REFERENCES blocks(height), idx INTEGER NOT NULL);
+    CREATE TABLE mempool (id TEXT PRIMARY KEY, raw TEXT NOT NULL, seq INTEGER NOT NULL);
+    """,
+]
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+class StorageError(Exception):
+    pass
+
+
+class SQLiteStorage:
+    def __init__(self, path: str | Path, readonly: bool = False):
+        self.path = Path(path)
+        if readonly:
+            if not self.path.exists():
+                raise StorageError(f"database not found: {self.path}")
+            self.db = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True)
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.db = sqlite3.connect(self.path)
+            self.db.execute("PRAGMA synchronous=FULL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.readonly = readonly
+        if not readonly:
+            self.migrate()
+        elif self.schema_version() != SCHEMA_VERSION:
+            raise StorageError("database schema version mismatch; open it read-write once to migrate")
+
+    # -- schema --------------------------------------------------------------
+    def schema_version(self) -> int:
+        return self.db.execute("PRAGMA user_version").fetchone()[0]
+
+    def migrate(self) -> None:
+        current = self.schema_version()
+        if current > SCHEMA_VERSION:
+            raise StorageError(f"database schema {current} is newer than this software ({SCHEMA_VERSION})")
+        for v in range(current, SCHEMA_VERSION):
+            self.db.executescript(f"BEGIN; {MIGRATIONS[v]} PRAGMA user_version={v + 1}; COMMIT;")
+
+    # -- blocks --------------------------------------------------------------
+    def height(self) -> int:
+        """Height of the last block, -1 if empty."""
+        r = self.db.execute("SELECT MAX(height) FROM blocks").fetchone()[0]
+        return -1 if r is None else r
+
+    def get_block(self, height: int) -> dict | None:
+        r = self.db.execute("SELECT raw FROM blocks WHERE height=?", (height,)).fetchone()
+        return loads(r[0]) if r else None
+
+    def get_block_by_hash(self, h: str) -> dict | None:
+        r = self.db.execute("SELECT raw FROM blocks WHERE hash=?", (h,)).fetchone()
+        return loads(r[0]) if r else None
+
+    def iter_blocks(self, start: int = 0):
+        """Yields (stored_height, stored_hash, block_dict) in order."""
+        for height, h, raw in self.db.execute(
+                "SELECT height, hash, raw FROM blocks WHERE height>=? ORDER BY height", (start,)):
+            yield height, h, loads(raw)
+
+    def append_block(self, block: dict) -> None:
+        """Atomically store a block, index its txs and drop them from the mempool."""
+        with self.db:
+            self.db.execute("INSERT INTO blocks(height, hash, raw) VALUES (?,?,?)",
+                            (block["header"]["height"], block["hash"], canonical(block).decode()))
+            for i, tx in enumerate(block["txs"]):
+                self.db.execute("INSERT INTO txs(id, height, idx) VALUES (?,?,?)", (tx["id"], block["header"]["height"], i))
+                self.db.execute("DELETE FROM mempool WHERE id=?", (tx["id"],))
+
+    # -- transactions --------------------------------------------------------
+    def get_tx(self, tx_id: str):
+        """Returns (tx, height) for confirmed, (tx, None) for pending, or None."""
+        r = self.db.execute("SELECT height, idx FROM txs WHERE id=?", (tx_id,)).fetchone()
+        if r:
+            return self.get_block(r[0])["txs"][r[1]], r[0]
+        r = self.db.execute("SELECT raw FROM mempool WHERE id=?", (tx_id,)).fetchone()
+        return (loads(r[0]), None) if r else None
+
+    def has_tx(self, tx_id: str) -> bool:
+        return self.get_tx(tx_id) is not None
+
+    def tx_count(self) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM txs").fetchone()[0]
+
+    def mempool_add(self, tx: dict) -> None:
+        with self.db:
+            seq = self.db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM mempool").fetchone()[0]
+            self.db.execute("INSERT INTO mempool(id, raw, seq) VALUES (?,?,?)", (tx["id"], canonical(tx).decode(), seq))
+
+    def mempool(self, limit: int = 1000) -> list[dict]:
+        return [loads(r[0]) for r in self.db.execute("SELECT raw FROM mempool ORDER BY seq LIMIT ?", (limit,))]
+
+    def mempool_remove(self, tx_id: str) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM mempool WHERE id=?", (tx_id,))
+
+    def mempool_count(self) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM mempool").fetchone()[0]
+
+    # -- maintenance ---------------------------------------------------------
+    def integrity_check(self) -> str:
+        return self.db.execute("PRAGMA integrity_check").fetchone()[0]
+
+    def size_bytes(self) -> int:
+        return self.path.stat().st_size if self.path.exists() else 0
+
+    def backup(self, dest: str | Path) -> Path:
+        """Consistent online copy via SQLite's backup API. Refuses to overwrite."""
+        dest = Path(dest)
+        if dest.exists():
+            raise StorageError(f"backup target already exists: {dest}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        out = sqlite3.connect(dest)
+        try:
+            self.db.backup(out)
+        finally:
+            out.close()
+        return dest
+
+    def close(self) -> None:
+        self.db.close()
+
+
+def replace_database(src: str | Path, dest: str | Path) -> Path | None:
+    """Copy src over dest, keeping the old dest as *.before-restore. Returns that path."""
+    src, dest = Path(src), Path(dest)
+    old = None
+    if dest.exists():
+        old = dest.with_suffix(dest.suffix + ".before-restore")
+        if old.exists():
+            raise StorageError(f"{old} exists; move it away first")
+        dest.replace(old)
+    shutil.copyfile(src, dest)
+    return old

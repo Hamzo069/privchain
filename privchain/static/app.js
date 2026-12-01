@@ -1,0 +1,342 @@
+"use strict";
+// All data is inserted with textContent – never innerHTML – so chain content cannot inject markup.
+const view = document.getElementById("view");
+
+// Desktop-app mode: the app opens /?app=<session token>. Keep it in sessionStorage and remove it from the URL.
+const params = new URLSearchParams(location.search);
+if (params.get("app")) {
+  sessionStorage.setItem("token", params.get("app"));
+  history.replaceState(null, "", "/" + location.hash);
+}
+const TOKEN = sessionStorage.getItem("token");
+const APP = Boolean(TOKEN);
+if (APP) {
+  document.getElementById("appnav").hidden = false;
+  document.getElementById("foot").textContent = "Lokal · Daten bleiben auf diesem PC · Updates nur mit Zustimmung";
+}
+
+function el(tag, attrs, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  for (const c of children) e.append(c instanceof Node ? c : document.createTextNode(c ?? ""));
+  return e;
+}
+const link = (href, text, cls) => el("a", { href, class: cls || "mono" }, text);
+const short = (h) => (h && h.length > 20 ? h.slice(0, 10) + "…" + h.slice(-8) : h);
+const time = (ts) => new Date(ts * 1000).toLocaleString();
+const bytes = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : (n / 1024).toFixed(1) + " KB");
+
+async function api(path) {
+  const r = await fetch("/api/" + path);
+  const body = await r.json();
+  if (!r.ok) throw new Error(body.error || r.status);
+  return body;
+}
+async function post(path, body) {
+  const r = await fetch("/api/" + path, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-PrivChain-Token": TOKEN },
+    body: JSON.stringify(body || {}),
+  });
+  const res = await r.json();
+  if (!r.ok) throw new Error(res.error || r.status);
+  return res;
+}
+const msg = (ok, text) => el("div", { class: "msg " + (ok ? "ok" : "bad"), role: "status" }, text);
+
+// Builds a form; onSubmit(values) returns a Node or string shown as success, exceptions are shown as errors.
+function form(fields, submitLabel, onSubmit) {
+  const f = el("form", { class: "panel" }), out = el("div");
+  for (const x of fields) {
+    if (x.type === "check") {
+      const input = el("input", { type: "checkbox", name: x.name });
+      if (x.onChange) input.addEventListener("change", () => x.onChange(input.checked, f));
+      f.append(el("label", { class: "check" }, input, x.label));
+      continue;
+    }
+    const input = x.type === "textarea" ? el("textarea", { name: x.name, maxlength: "4096" })
+      : el("input", { type: x.type, name: x.name, autocomplete: x.type === "password" ? "off" : "on" });
+    if (x.required) input.required = true;
+    if (x.min) input.minLength = x.min;
+    const lab = el("label", { "data-field": x.name }, x.label, input);
+    if (x.hint) lab.append(el("span", { class: "hint" }, x.hint));
+    if (x.hidden) lab.hidden = true;
+    f.append(lab);
+  }
+  const btn = el("button", { class: "primary", type: "submit" }, submitLabel);
+  f.append(el("div", {}, btn), out);
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const v = {};
+    for (const i of f.querySelectorAll("input, textarea")) v[i.name] = i.type === "checkbox" ? i.checked : i.value;
+    btn.disabled = true; out.replaceChildren();
+    try { out.replaceChildren(msg(true, await onSubmit(v, f))); }
+    catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
+    finally { btn.disabled = false; }
+  });
+  return f;
+}
+const clearPasswords = (f) => f.querySelectorAll("input[type=password]").forEach((i) => (i.value = ""));
+
+function setupPage() {
+  view.replaceChildren(
+    el("h1", {}, "PrivChain einrichten"),
+    el("p", {}, "Lege zwei Passwörter fest. Sie verschlüsseln deine Schlüssel auf diesem PC. " +
+      "Es gibt keine Wiederherstellung ohne Passwort – schreibe sie auf."),
+    form([
+      { name: "node_password", type: "password", label: "Node-Passwort", required: true, min: 8, hint: "Zum Erzeugen von Blöcken. Mindestens 8 Zeichen." },
+      { name: "node_password2", type: "password", label: "Node-Passwort wiederholen", required: true },
+      { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, min: 8, hint: "Zum Signieren deiner Transaktionen. Darf anders sein." },
+      { name: "wallet_password2", type: "password", label: "Wallet-Passwort wiederholen", required: true },
+    ], "Blockchain erstellen", async (v, f) => {
+      if (v.node_password !== v.node_password2 || v.wallet_password !== v.wallet_password2)
+        throw new Error("Die Passwörter stimmen nicht überein.");
+      const r = await post("init", { node_password: v.node_password, wallet_password: v.wallet_password });
+      clearPasswords(f);
+      setTimeout(() => { location.hash = "#/"; route(); }, 1200);
+      return "Blockchain erstellt. Genesis: " + r.genesis;
+    }),
+  );
+}
+
+function newTxPage() {
+  view.replaceChildren(
+    el("h1", {}, "Neue Transaktion"),
+    el("p", {}, "Jede Transaktion wird mit einem neuen Einmal-Schlüssel signiert. Inhalte im Klartext sind dauerhaft lesbar – keine persönlichen Daten eintragen."),
+    form([
+      { name: "text", type: "textarea", label: "Inhalt", required: true, hint: "Maximal 4096 Zeichen." },
+      { name: "encrypt", type: "check", label: "Inhalt verschlüsseln",
+        onChange: (on, f) => { const l = f.querySelector('[data-field="passphrase"]'); l.hidden = !on; l.querySelector("input").required = on; } },
+      { name: "passphrase", type: "password", label: "Passphrase für den Inhalt", min: 8, hidden: true, hint: "Nur wer sie kennt, kann den Inhalt lesen." },
+      { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true },
+    ], "Signieren und hinzufügen", async (v, f) => {
+      const r = await post("tx", { text: v.text, wallet_password: v.wallet_password, passphrase: v.encrypt ? v.passphrase : "" });
+      clearPasswords(f); f.querySelector("textarea").value = "";
+      return el("span", {}, "Transaktion wartet auf den nächsten Block: ", link("#/tx/" + r.id, short(r.id)), " · ",
+        link("#/new-block", "Jetzt Block erzeugen →", ""));
+    }),
+  );
+}
+
+async function newBlockPage() {
+  const s = await api("status");
+  view.replaceChildren(
+    el("h1", {}, "Block erzeugen"),
+    el("p", {}, s.pending + " Transaktion(en) warten. Der Block wird mit dem Node-Schlüssel signiert."),
+    form([{ name: "node_password", type: "password", label: "Node-Passwort", required: true }],
+      "Block erzeugen", async (v, f) => {
+        const r = await post("block", { node_password: v.node_password });
+        clearPasswords(f);
+        return el("span", {}, "Block ", link("#/block/" + r.height, String(r.height)), " mit " + r.tx_count + " Transaktion(en) erstellt.");
+      }),
+  );
+}
+
+async function settingsPage() {
+  const st = await post("settings", {});
+  const toggle = el("input", { type: "checkbox" });
+  toggle.checked = st.update_check === true;
+  toggle.disabled = !st.updates_configured;
+  toggle.addEventListener("change", async () => { await post("settings", { update_check: toggle.checked }); });
+  const updOut = el("div"), bkOut = el("div");
+  const checkBtn = el("button", {}, "Jetzt nach Updates suchen");
+  checkBtn.disabled = !st.updates_configured;
+  checkBtn.addEventListener("click", async () => {
+    checkBtn.disabled = true;
+    try { updOut.replaceChildren(updateInfo(await post("update/check"))); }
+    catch (e) { updOut.replaceChildren(msg(false, "Fehler: " + e.message)); }
+    finally { checkBtn.disabled = false; }
+  });
+  const bkBtn = el("button", {}, "Backup erstellen");
+  bkBtn.addEventListener("click", async () => {
+    try { bkOut.replaceChildren(msg(true, "Backup gespeichert in " + (await post("backup")).path)); }
+    catch (e) { bkOut.replaceChildren(msg(false, "Fehler: " + e.message)); }
+  });
+  view.replaceChildren(
+    el("h1", {}, "Einstellungen"),
+    el("h2", {}, "Updates"),
+    el("p", {}, st.updates_configured
+      ? "Nur wenn aktiviert, fragt die App bei GitHub nach einer neuen Version. Dabei sieht GitHub deine IP-Adresse, sonst wird nichts übertragen. Updates werden nur installiert, wenn ihre Signatur gültig ist."
+      : "Diese Version wurde ohne Update-Schlüssel gebaut – Updates sind deaktiviert."),
+    el("label", { class: "row" }, toggle, "Beim Start automatisch nach Updates suchen"),
+    el("div", { class: "actions" }, checkBtn), updOut,
+    el("h2", {}, "Datensicherung"),
+    kv([["Datenordner", el("span", { class: "mono" }, st.data_dir)], ["Backup-Ordner", el("span", { class: "mono" }, st.backup_dir)]]),
+    el("div", { class: "actions" }, bkBtn), bkOut,
+  );
+}
+
+function updateInfo(u) {
+  if (!u.available) return msg(true, "Du hast die neueste Version (" + u.current + ").");
+  const btn = el("button", { class: "primary" }, "Version " + u.latest + " installieren");
+  const out = el("div");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true; btn.textContent = "Lade herunter und prüfe Signatur …";
+    try { await post("update/install"); out.replaceChildren(msg(true, "Update geprüft. Die App wird jetzt neu gestartet.")); }
+    catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); btn.disabled = false; btn.textContent = "Erneut versuchen"; }
+  });
+  return el("div", { class: "msg ok" }, el("p", {}, "Neue Version " + u.latest + " verfügbar (installiert: " + u.current + ")."),
+    u.notes ? el("pre", {}, u.notes) : "", btn, out);
+}
+
+async function startupUpdate() {
+  if (!APP) return;
+  const banner = document.getElementById("banner");
+  const st = await post("settings", {});
+  if (!st.updates_configured) return;
+  if (st.update_check === undefined || st.update_check === null) {
+    const yes = el("button", { class: "primary" }, "Ja, nach Updates suchen"), no = el("button", {}, "Nein");
+    const done = async (v) => { await post("settings", { update_check: v }); banner.hidden = true; if (v) startupUpdate(); };
+    yes.addEventListener("click", () => done(true)); no.addEventListener("click", () => done(false));
+    banner.replaceChildren(el("span", {}, "Soll PrivChain beim Start bei GitHub nach Updates suchen? (Jederzeit in den Einstellungen änderbar.)"), yes, no);
+    banner.hidden = false;
+  } else if (st.update_check) {
+    try {
+      const u = await post("update/check");
+      if (u.available) { banner.replaceChildren(updateInfo(u)); banner.hidden = false; }
+    } catch { /* offline: stay silent */ }
+  }
+}
+
+function card(k, v, small) {
+  return el("div", { class: "card" }, el("div", { class: "k" }, k), el("div", { class: "v" + (small ? " small" : "") }, v));
+}
+function kv(rows) {
+  const t = el("table");
+  for (const [k, v] of rows) t.append(el("tr", {}, el("th", {}, k), el("td", {}, v)));
+  return el("div", { class: "wrap" }, t);
+}
+function verdict(ok, yes, no) { return el("span", { class: ok ? "ok" : "bad" }, ok ? yes : no); }
+
+async function dashboard() {
+  const s = await api("status");
+  if (!s.initialized) {
+    if (APP) return setupPage();
+    view.replaceChildren(el("h1", {}, "Noch keine Blockchain"), el("p", {}, "Führe zuerst „privchain init“ aus."));
+    return;
+  }
+  const list = await api("blocks?limit=15");
+  const integrity = el("span", { class: "warn" }, "wird geprüft …");
+  const errors = el("div");
+  view.replaceChildren(
+    el("h1", {}, "Übersicht"),
+    APP ? el("div", { class: "actions top-actions" },
+      link("#/new-tx", "+ Neue Transaktion", ""), link("#/new-block", "Block erzeugen", "")) : "",
+    el("div", { class: "grid" },
+      card("Blockhöhe", String(s.height)),
+      card("Blöcke", String(s.blocks)),
+      card("Transaktionen", String(s.transactions)),
+      card("Ausstehend (Mempool)", String(s.pending)),
+      card("Integrität", integrity, true),
+      card("Netzwerk", s.network.mode + " · " + s.network.nodes + " Node", true),
+      card("Datenbank", s.database.engine + " v" + s.database.schema_version + " · " + bytes(s.database.size_bytes) +
+        " · " + s.database.integrity, true),
+      card("Konsens", s.consensus, true)),
+    errors,
+    el("h2", {}, "Kette"),
+    kv([
+      ["Genesis-Block", link("#/block/0", s.genesis_hash)],
+      ["Genesis gepinnt", s.genesis_pinned ? verdict(s.genesis_pinned === s.genesis_hash, "ja, stimmt überein", "ABWEICHUNG") : "nein"],
+      ["Letzter Block", s.latest ? link("#/block/" + s.latest.height, s.latest.hash) : "–"],
+      ["Transaktionstypen", s.tx_types.join(", ")],
+      ["Version", s.version],
+    ]),
+    el("h2", {}, "Neueste Blöcke"),
+    blockTable(list.blocks),
+  );
+  if (list.blocks.length && list.blocks[list.blocks.length - 1].height > 0) {
+    view.append(el("p", {}, link("#/blocks/" + list.blocks[list.blocks.length - 1].height, "Ältere Blöcke →", "")));
+  }
+  const v = await api("validate");
+  integrity.replaceChildren(verdict(v.ok, "gültig (" + v.blocks_checked + " Blöcke geprüft)", "UNGÜLTIG"));
+  integrity.className = "";
+  if (!v.ok) errors.replaceChildren(el("h2", {}, "Gefundene Probleme"), el("pre", {}, v.errors.join("\n")));
+}
+
+function blockTable(blocks) {
+  const t = el("table", {}, el("tr", {}, el("th", {}, "Höhe"), el("th", {}, "Hash"), el("th", {}, "Zeit"), el("th", {}, "Tx")));
+  for (const b of blocks) {
+    t.append(el("tr", {}, el("td", {}, link("#/block/" + b.height, String(b.height))),
+      el("td", {}, link("#/block/" + b.height, short(b.hash))), el("td", {}, time(b.timestamp)), el("td", {}, String(b.tx_count))));
+  }
+  return el("div", { class: "wrap" }, t);
+}
+
+async function blocksPage(before) {
+  const list = await api("blocks?limit=50&before=" + before);
+  view.replaceChildren(el("h1", {}, "Blöcke unter Höhe " + before), blockTable(list.blocks));
+  const last = list.blocks[list.blocks.length - 1];
+  if (last && last.height > 0) view.append(el("p", {}, link("#/blocks/" + last.height, "Ältere Blöcke →", "")));
+}
+
+async function blockPage(ref) {
+  const b = await api("block/" + ref), h = b.header;
+  const txs = el("table", {}, el("tr", {}, el("th", {}, "ID"), el("th", {}, "Typ"), el("th", {}, "Zeit")));
+  for (const t of b.txs) txs.append(el("tr", {}, el("td", {}, link("#/tx/" + t.id, t.id)), el("td", {}, t.type), el("td", {}, time(t.timestamp))));
+  const nav = el("div", { class: "row" });
+  if (h.height > 0) nav.append(link("#/block/" + (h.height - 1), "← Block " + (h.height - 1), ""));
+  nav.append(link("#/block/" + (h.height + 1), "Block " + (h.height + 1) + " →", ""));
+  view.replaceChildren(
+    el("h1", {}, h.height === 0 ? "Genesis-Block" : "Block " + h.height), nav, el("h2", {}, "Header"),
+    kv([
+      ["Blocknummer", String(h.height)], ["Hash", el("span", { class: "mono" }, b.hash)],
+      ["Previous Hash", h.height > 0 ? link("#/block/" + (h.height - 1), h.prev_hash) : el("span", { class: "mono" }, h.prev_hash)],
+      ["Timestamp", time(h.timestamp) + " (" + h.timestamp + ")"],
+      ["Merkle Root", el("span", { class: "mono" }, h.merkle_root)],
+      ["Transaktionen", String(h.tx_count)], ["Version", String(h.version)],
+      ["Konsens", h.consensus.type.toUpperCase()],
+      ["Authority", el("span", { class: "mono" }, h.consensus.authority)],
+      ["Signatur", el("span", { class: "mono" }, h.consensus.signature)],
+    ]),
+    el("h2", {}, "Erweiterungsfelder (extra)"), el("pre", {}, JSON.stringify(h.extra, null, 2)),
+    el("h2", {}, "Transaktionen"), b.txs.length ? el("div", { class: "wrap" }, txs) : el("p", {}, "Keine Transaktionen."),
+  );
+}
+
+async function txPage(id) {
+  const r = await api("tx/" + id), t = r.tx;
+  view.replaceChildren(
+    el("h1", {}, "Transaktion"),
+    kv([
+      ["Transaktions-ID", el("span", { class: "mono" }, t.id)],
+      ["Status", r.status === "confirmed" ? el("span", { class: "ok" }, "bestätigt") : el("span", { class: "warn" }, "ausstehend")],
+      ["Block", r.block_height !== null ? link("#/block/" + r.block_height, String(r.block_height)) : "–"],
+      ["Typ", t.type], ["Timestamp", time(t.timestamp)],
+      ["Signatur", verdict(r.signature_valid, "gültig (Ed25519)", "UNGÜLTIG")],
+      ["Absender-Adresse", el("span", { class: "mono" }, r.sender_address)],
+      ["Inhalt", r.encrypted ? "verschlüsselt (Argon2id + AES-256-GCM)" : "Klartext"],
+    ]),
+    el("h2", {}, "Payload"),
+    r.encrypted && APP
+      ? form([{ name: "passphrase", type: "password", label: "Passphrase", required: true }], "Entschlüsseln",
+          async (v) => el("pre", {}, (await post("decrypt", { id: t.id, passphrase: v.passphrase })).text))
+      : el("pre", {}, r.encrypted ? "[verschlüsselt – entschlüsseln mit: privchain tx show " + t.id + " --decrypt]" : t.payload.text),
+    el("h2", {}, "Rohdaten"), el("pre", {}, JSON.stringify(t, null, 2)),
+  );
+}
+
+async function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/");
+  try {
+    if (parts[0] === "block" && parts[1]) await blockPage(parts[1]);
+    else if (parts[0] === "blocks" && parts[1]) await blocksPage(parts[1]);
+    else if (parts[0] === "tx" && parts[1]) await txPage(parts[1]);
+    else if (APP && parts[0] === "new-tx") newTxPage();
+    else if (APP && parts[0] === "new-block") await newBlockPage();
+    else if (APP && parts[0] === "settings") await settingsPage();
+    else await dashboard();
+  } catch (e) {
+    view.replaceChildren(el("h1", {}, "Nicht gefunden"), el("p", {}, String(e.message)), link("#/", "Zur Übersicht", ""));
+  }
+}
+
+document.getElementById("search").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (/^\d+$/.test(q)) location.hash = "#/block/" + q;
+  else if (/^[0-9a-f]{64}$/.test(q)) {
+    try { await api("tx/" + q); location.hash = "#/tx/" + q; } catch { location.hash = "#/block/" + q; }
+  }
+});
+window.addEventListener("hashchange", route);
+route();
+startupUpdate();

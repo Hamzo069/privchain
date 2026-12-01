@@ -1,0 +1,51 @@
+# Push a tag like v1.1.0 -> tests, Windows build, installer, signature, GitHub Release.
+name: release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check tag matches version
+        shell: bash
+        run: |
+          V=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          test "v$V" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != version $V"; exit 1; }
+          echo "VERSION=$V" >> $GITHUB_ENV
+      - name: Pin update public key (before install, so it ends up in the exe)
+        run: |
+          pip install cryptography
+          python tools/release_sign.py pin
+      # non-editable install: PyInstaller does not follow editable-install finders
+      - run: pip install ".[app]" pyinstaller
+      - run: python -m unittest discover -s tests -t .
+      - name: Build exe
+        run: pyinstaller --noconfirm --windowed --name PrivChain --collect-data privchain packaging/launcher.py
+      - name: Smoke test (package imports, static files bundled)
+        shell: bash
+        run: test -f dist/PrivChain/_internal/privchain/static/app.js
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DMyAppVersion=$env:VERSION" packaging\installer.iss
+      - name: Sign installer
+        run: python tools/release_sign.py sign ${{ env.VERSION }} dist/PrivChain-Setup-${{ env.VERSION }}.exe
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/PrivChain-Setup-$VERSION.exe" "dist/PrivChain-Setup-$VERSION.exe.sig" \
+            --title "PrivChain $VERSION" --generate-notes

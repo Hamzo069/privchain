@@ -1,0 +1,140 @@
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from privchain import crypto, updater
+from privchain.explorer import WriteApi, make_server
+from privchain.node import DataDir
+from tests.helpers import FAST_KDF
+
+TOKEN = "t" * 43
+
+
+class AppApiTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        home = Path(self._tmp.name)
+        self._kdf = mock.patch.object(crypto, "DEFAULT_KDF", FAST_KDF)
+        self._kdf.start()
+        self.dd = DataDir(home / "data")
+        self.installed = []
+        self.srv = make_server(self.dd, port=0, write=WriteApi(self.dd, home / "backups", self.installed.append),
+                               token=TOKEN)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self._kdf.stop()
+        self._tmp.cleanup()
+
+    def req(self, method, path, body=None, token=TOKEN, ctype="application/json", host=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {"Host": host or f"127.0.0.1:{self.port}", "Content-Type": ctype}
+        if token:
+            headers["X-PrivChain-Token"] = token
+        c.request(method, path, body=json.dumps(body or {}) if body is not None or method == "POST" else None,
+                  headers=headers)
+        r = c.getresponse()
+        data = json.loads(r.read())
+        c.close()
+        return r.status, data
+
+    def test_full_flow(self):
+        self.assertEqual(self.req("GET", "/api/status")[1]["initialized"], False)
+        st, r = self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})[0], 400)
+        st, tx = self.req("POST", "/api/tx", {"text": "hallo", "wallet_password": "walletpass1"})
+        self.assertEqual(st, 200, tx)
+        st, enc = self.req("POST", "/api/tx", {"text": "geheim", "wallet_password": "walletpass1", "passphrase": "passphrase1"})
+        self.assertEqual(st, 200, enc)
+        self.assertEqual(self.req("POST", "/api/tx", {"text": "x", "wallet_password": "wrong-pass"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/block", {"node_password": "wrong-pass"})[0], 400)
+        st, b = self.req("POST", "/api/block", {"node_password": "nodepass1"})
+        self.assertEqual((st, b["tx_count"]), (200, 2))
+        st, d = self.req("POST", "/api/decrypt", {"id": enc["id"], "passphrase": "passphrase1"})
+        self.assertEqual(d["text"], "geheim")
+        self.assertEqual(self.req("POST", "/api/decrypt", {"id": enc["id"], "passphrase": "nope-nope"})[0], 400)
+        self.assertTrue(self.req("GET", "/api/validate")[1]["ok"])
+        st, bk = self.req("POST", "/api/backup")
+        self.assertTrue((Path(bk["path"]) / "chain.db").exists())
+        self.assertIsNone(self.req("POST", "/api/settings")[1]["update_check"])
+        self.assertTrue(self.req("POST", "/api/settings", {"update_check": True})[1]["update_check"])
+        self.assertEqual(self.req("POST", "/api/settings", {"update_check": "yes"})[0], 400)
+
+    def test_write_protection(self):
+        body = {"node_password": "nodepass1", "wallet_password": "walletpass1"}
+        self.assertEqual(self.req("POST", "/api/init", body, token=None)[0], 403)
+        self.assertEqual(self.req("POST", "/api/init", body, token="x" * 43)[0], 403)
+        self.assertEqual(self.req("POST", "/api/init", body, ctype="text/plain")[0], 415)  # CSRF-style simple request
+        self.assertEqual(self.req("POST", "/api/init", body, host="evil.example")[0], 403)
+        self.assertFalse(self.dd.initialized)
+
+    def test_install_requires_checked_update(self):
+        self.assertEqual(self.req("POST", "/api/update/install")[0], 400)
+        self.assertEqual(self.installed, [])
+
+    def test_weak_token_rejected(self):
+        with self.assertRaises(ValueError):
+            make_server(self.dd, port=0, write=WriteApi(self.dd, Path(".")), token="short")
+
+
+class UpdaterTest(unittest.TestCase):
+    def setUp(self):
+        self.key = crypto.SigningKey()
+        self.data = b"installer-bytes"
+
+    def test_signature_binds_file_and_version(self):
+        sig = updater.sign_release(self.key, "1.2.0", self.data)
+        pub = self.key.public_hex
+        self.assertTrue(updater.verify_release("1.2.0", self.data, sig, pub))
+        self.assertFalse(updater.verify_release("1.2.0", self.data + b"x", sig, pub))   # modified file
+        self.assertFalse(updater.verify_release("1.3.0", self.data, sig, pub))          # replay as other version
+        self.assertFalse(updater.verify_release("1.2.0", self.data, sig, crypto.SigningKey().public_hex))
+        self.assertFalse(updater.verify_release("1.2.0", self.data, sig, ""))           # unconfigured build
+
+    def test_versions(self):
+        self.assertGreater(updater.parse_version("v1.10.0"), updater.parse_version("1.9.9"))
+        with self.assertRaises(updater.UpdateError):
+            updater.parse_version("1.0")
+
+    def test_check_and_download(self):
+        sig = updater.sign_release(self.key, "9.0.0", self.data)
+        release = {"tag_name": "v9.0.0", "body": "notes", "assets": [
+            {"name": "PrivChain-Setup-9.0.0.exe", "browser_download_url": "https://x/a.exe"},
+            {"name": "PrivChain-Setup-9.0.0.exe.sig", "browser_download_url": "https://x/a.exe.sig"}]}
+        files = {"https://x/a.exe": self.data, "https://x/a.exe.sig": sig.encode()}
+
+        def fake_get(url, limit):
+            return json.dumps(release).encode() if "api.github.com" in url else files[url]
+
+        with mock.patch.object(updater, "UPDATE_PUBKEY", self.key.public_hex), \
+                mock.patch.object(updater, "_get", fake_get):
+            info = updater.check("1.1.0")
+            self.assertTrue(info["available"])
+            path = updater.download_verified(info, "1.1.0")
+            self.assertEqual(path.read_bytes(), self.data)
+            self.assertFalse(updater.check("9.0.0")["available"])
+            files["https://x/a.exe"] = b"malware"
+            with self.assertRaisesRegex(updater.UpdateError, "SIGNATURE"):
+                updater.download_verified(info, "1.1.0")
+
+    def test_unconfigured_build_never_connects(self):
+        with mock.patch.object(updater, "UPDATE_PUBKEY", ""), \
+                mock.patch.object(updater, "_get", side_effect=AssertionError("network!")):
+            with self.assertRaises(updater.UpdateError):
+                updater.check()
+
+    def test_rejects_plain_http(self):
+        with self.assertRaises(updater.UpdateError):
+            updater._get("http://example.com", 10)
+
+
+if __name__ == "__main__":
+    unittest.main()

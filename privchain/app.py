@@ -1,0 +1,63 @@
+"""Desktop app: local server + native window (Edge WebView2 on Windows via pywebview).
+
+Data lives outside the install directory so updates never touch it:
+  Windows:  %LOCALAPPDATA%\\PrivChain\\data   (backups in ...\\PrivChain\\backups)
+  other:    ~/.local/share/privchain/data
+"""
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+
+from .explorer import WriteApi, make_server
+from .node import DataDir
+
+
+def app_home() -> Path:
+    if os.environ.get("PRIVCHAIN_HOME"):
+        return Path(os.environ["PRIVCHAIN_HOME"])
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "PrivChain"
+    return Path.home() / ".local" / "share" / "privchain"
+
+
+def run_installer_and_exit(path: Path) -> None:
+    """Start the verified installer detached, then quit so it can replace our files."""
+    if sys.platform != "win32":
+        raise OSError("automatic installation is only supported on Windows")
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RESTARTAPPLICATIONS"],
+                     creationflags=flags, close_fds=True)
+    threading.Timer(1.0, lambda: os._exit(0)).start()  # let the HTTP response reach the window first
+
+
+def main() -> int:
+    home = app_home()
+    dd = DataDir(home / "data")
+    dd.root.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_urlsafe(32)
+    write = WriteApi(dd, home / "backups", on_install=run_installer_and_exit)
+    srv = make_server(dd, port=0, write=write, token=token)  # port 0: free random port
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/?app={token}"
+    try:
+        import webview  # pywebview
+    except ImportError:
+        print(f"pywebview not installed – opening the browser instead.\n{url}")
+        webbrowser.open(url)
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            pass
+    else:
+        webview.create_window("PrivChain", url, width=1200, height=850, min_size=(420, 500))
+        webview.start(private_mode=True)  # no persistent browser profile / cookies
+    srv.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

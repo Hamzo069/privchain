@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrivChain Explorer</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/">PrivChain <span>Explorer</span></a>
+  <nav id="appnav" hidden>
+    <a href="#/">Übersicht</a><a href="#/new-tx">Neue Transaktion</a><a href="#/new-block">Block erzeugen</a><a href="#/settings">Einstellungen</a>
+  </nav>
+  <form id="search" role="search">
+    <input id="q" placeholder="Blockhöhe, Block-Hash oder Transaktions-ID" aria-label="Suche" autocomplete="off">
+  </form>
+</header>
+<div id="banner" hidden></div>
+<main id="view" aria-live="polite"></main>
+<footer id="foot">Lokal · nur lesend · keine externen Verbindungen</footer>
+<script src="/app.js"></script>
+</body>
+</html>
