@@ -93,10 +93,57 @@ function setupPage() {
         throw new Error("Die Passwörter stimmen nicht überein.");
       const r = await post("init", { node_password: v.node_password, wallet_password: v.wallet_password });
       clearPasswords(f);
-      setTimeout(() => { location.hash = "#/"; route(); }, 1200);
-      return "Blockchain erstellt. Genesis: " + r.genesis;
+      wordsPage(r.words, "Blockchain erstellt");
+      return "";
     }),
   );
+}
+
+// Shows the 24 recovery words once; the user must confirm before continuing.
+function wordsPage(words, title) {
+  const grid = el("ol", { class: "words" });
+  for (const w of words.split(" ")) grid.append(el("li", {}, w));
+  const ok = el("input", { type: "checkbox" });
+  const next = el("button", { class: "primary" }, "Weiter");
+  next.disabled = true;
+  ok.addEventListener("change", () => (next.disabled = !ok.checked));
+  next.addEventListener("click", () => { grid.replaceChildren(); location.hash = "#/"; route(); });
+  view.replaceChildren(
+    el("h1", {}, title + " – deine Wiederherstellungs-Wörter"),
+    msg(false, "Schreibe diese 24 Wörter in der richtigen Reihenfolge auf Papier. Nicht fotografieren, nicht in die Cloud, " +
+      "niemandem zeigen. Wer die Wörter hat, kann deine Schlüssel nutzen. Mit ihnen stellst du deine Schlüssel wieder her, " +
+      "wenn Wallet-Datei oder Passwort verloren gehen."),
+    grid,
+    el("label", { class: "row" }, ok, "Ich habe alle 24 Wörter aufgeschrieben."),
+    el("div", { class: "actions" }, next));
+}
+
+function wordsSettings(st) {
+  const box = el("div", {}, el("h2", {}, "Wiederherstellungs-Wörter"));
+  if (st.recovery_words) {
+    box.append(el("p", {}, "Neue Transaktionsschlüssel werden aus deinen 24 Wörtern abgeleitet und lassen sich damit wiederherstellen."),
+      form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true }], "Wörter anzeigen",
+        async (v) => { wordsPage((await post("words/show", { wallet_password: v.wallet_password })).words, "Erinnerung"); return ""; }));
+  } else {
+    box.append(el("p", {}, "Noch nicht eingerichtet. Danach erzeugte Transaktionsschlüssel lassen sich mit 24 Wörtern wiederherstellen. " +
+      "Bereits vorhandene Schlüssel und der Node-Schlüssel dieser Kette sind nur über Backups gesichert."),
+      form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true }], "Wörter einrichten",
+        async (v) => { wordsPage((await post("words/setup", { wallet_password: v.wallet_password })).words, "Eingerichtet"); return ""; }));
+  }
+  const details = el("details", {}, el("summary", {}, "Wallet aus Wörtern wiederherstellen"),
+    el("p", {}, "Erstellt das Wallet neu und sucht in der Blockchain nach deinen Transaktionen. Vorhandene Wallet-Dateien werden " +
+      "nicht gelöscht, sondern umbenannt. Den Node-Schlüssel stellt das nur bei Ketten wieder her, die ab Version 1.4 eingerichtet wurden."),
+    form([
+      { name: "words", type: "textarea", label: "Die 24 Wörter, durch Leerzeichen getrennt", required: true },
+      { name: "wallet_password", type: "password", label: "Neues Wallet-Passwort", required: true, min: 8 },
+      { name: "node_password", type: "password", label: "Neues Node-Passwort (falls der Node-Schlüssel wiederhergestellt wird)" },
+    ], "Wiederherstellen", async (v, f) => {
+      const r = await post("words/recover", { words: v.words, wallet_password: v.wallet_password, node_password: v.node_password });
+      clearPasswords(f); f.querySelector("textarea").value = "";
+      return r.keys_recovered + " Schlüssel wiederhergestellt" + (r.node_key_recovered ? ", Node-Schlüssel ebenfalls." : ". Node-Schlüssel nicht aus den Wörtern ableitbar.");
+    }));
+  box.append(details);
+  return box;
 }
 
 function newTxPage() {
@@ -161,6 +208,7 @@ async function settingsPage() {
       : "Diese Version wurde ohne Update-Schlüssel gebaut – Updates sind deaktiviert."),
     el("label", { class: "row" }, toggle, "Beim Start automatisch nach Updates suchen"),
     el("div", { class: "actions" }, checkBtn), updOut,
+    wordsSettings(st),
     el("h2", {}, "Datensicherung"),
     kv([["Datenordner", el("span", { class: "mono" }, st.data_dir)], ["Backup-Ordner", el("span", { class: "mono" }, st.backup_dir)]]),
     el("div", { class: "actions" }, bkBtn), bkOut,
@@ -223,10 +271,24 @@ async function filesPage() {
   );
 }
 
+// Button that runs an async action; errors are shown in `out`.
+function actionButton(label, primary, out, fn) {
+  const b = el("button", primary ? { class: "primary" } : {}, label);
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try { await fn(); } catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
+    finally { b.disabled = false; }
+  });
+  return b;
+}
+
 // --- Bitcoin anchoring (OpenTimestamps) ---------------------------------------------------
 function anchorStatus(a) {
   if (!a) return null;
   if (a.error) return msg(false, "Nachweis-Datei beschädigt.");
+  if (a.complete && a.verification && a.verification.time)
+    return msg(true, "✓ Selbst gegen Bitcoin geprüft: Block " + a.verification.height + " vom " + time(a.verification.time) +
+      " (Quellen: " + a.verification.sources.join(", ") + "; Rechenarbeit und Merkle-Wurzel geprüft).");
   return a.complete
     ? msg(true, "✓ In der Bitcoin-Blockchain verankert (Block " + a.bitcoin_heights.join(", ") + ").")
     : el("div", { class: "msg" }, "⏳ Wartet auf die Bitcoin-Bestätigung (meist 1–12 Stunden). " +
@@ -236,15 +298,7 @@ function anchorStatus(a) {
 function anchorSection(file, hash, a, note) {
   const box = el("div", { class: "anchor" }, el("h2", {}, "Bitcoin-Verankerung (OpenTimestamps)"));
   const out = el("div");
-  const button = (label, primary, fn) => {
-    const b = el("button", primary ? { class: "primary" } : {}, label);
-    b.addEventListener("click", async () => {
-      b.disabled = true;
-      try { await fn(); } catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
-      finally { b.disabled = false; }
-    });
-    return b;
-  };
+  const button = (label, primary, fn) => actionButton(label, primary, out, fn);
   const rerender = (info, note) => box.replaceWith(anchorSection(file, hash, info, note));
   if (!a) {
     box.append(
@@ -267,15 +321,17 @@ function anchorSection(file, hash, a, note) {
     if (note) box.append(el("p", { class: "hint" }, note));
     return box;
   }
-  box.append(
-    el("p", {}, "Die Nachweis-Datei (.ots) und die Originaldatei genügen, damit jeder den Zeitpunkt unabhängig prüfen kann – " +
-      "z. B. auf opentimestamps.org (beide Dateien hineinziehen), ohne dir oder PrivChain vertrauen zu müssen."),
-    el("div", { class: "actions" },
-      button("Nachweis-Datei speichern", true, async () => {
-        const r = await post("anchor/export", { sha256: hash, name: file ? file.name : "" });
-        out.replaceChildren(msg(true, "Gespeichert: " + r.path),
-          el("div", { class: "actions" }, button("Ordner öffnen", false, () => post("anchor/open-folder"))));
+  if (!a.verification) {
+    box.append(
+      el("p", {}, "Selbst prüfen: PrivChain holt den Bitcoin-Block bei zwei unabhängigen Quellen (blockstream.info, " +
+        "mempool.space), vergleicht beide und prüft Rechenarbeit und Merkle-Wurzel. Die Quellen sehen deine IP-Adresse und die Blocknummer."),
+      el("div", { class: "actions" }, button("Mit Bitcoin prüfen", true, async () => {
+        out.replaceChildren(el("div", { class: "msg" }, "Frage Bitcoin-Blockheader ab …"));
+        rerender({ ...a, verification: await post("anchor/verify", { sha256: hash }) });
       })), out);
+  }
+  box.append(el("p", {}, "Mit der Nachweis-Datei (.ots) und der Originaldatei kann jeder den Zeitpunkt unabhängig prüfen – " +
+    "z. B. auf opentimestamps.org –, ohne dir oder PrivChain vertrauen zu müssen."));
   return box;
 }
 
@@ -300,6 +356,17 @@ async function anchorsOverview() {
   return box;
 }
 
+function exportSection(file, hash) {
+  const out = el("div");
+  return el("div", { class: "anchor" }, el("h2", {}, "Nachweis speichern"),
+    el("p", {}, "Speichert einen PDF-Bericht (und die .ots-Datei, falls verankert) im Ordner „PrivChain Nachweise“ in deinen Dokumenten."),
+    el("div", { class: "actions" }, actionButton("Nachweis speichern (PDF)", true, out, async () => {
+      const r = await post("export", { sha256: hash, name: file.name });
+      out.replaceChildren(msg(true, "Gespeichert: " + r.paths.join(" · ")),
+        el("div", { class: "actions" }, actionButton("Ordner öffnen", false, out, () => post("anchor/open-folder"))));
+    })), out);
+}
+
 function notaryResult(file, hash, res) {
   const box = el("div", { class: "result" });
   box.append(kv([["Datei", file.name + " (nur lokal angezeigt)"], ["SHA-256", el("span", { class: "mono" }, hash)]]));
@@ -317,7 +384,7 @@ function notaryResult(file, hash, res) {
     }
     box.append(el("div", { class: "wrap" }, t));
     if (!first && APP) box.append(el("p", {}, link("#/new-block", "Jetzt Block erzeugen →", "")));
-    if (APP) box.append(anchorSection(file, hash, res.anchor));
+    if (APP) box.append(anchorSection(file, hash, res.anchor), exportSection(file, hash));
     else if (res.anchor) box.append(anchorStatus(res.anchor));
     return box;
   }
@@ -331,6 +398,7 @@ function notaryResult(file, hash, res) {
           link("#/new-block", "Jetzt Block erzeugen →", ""));
       }));
     box.append(anchorSection(file, hash, res.anchor));
+    if (res.anchor) box.append(exportSection(file, hash));
   } else if (res.anchor) box.append(anchorStatus(res.anchor));
   return box;
 }

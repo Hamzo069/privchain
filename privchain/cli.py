@@ -60,8 +60,12 @@ def cmd_init(dd: DataDir, a):
     node_pw = ask_password("  password: ", ENV_NODE_PW, confirm=True)
     print("Wallet password (protects your transaction keys, may differ):")
     wallet_pw = ask_password("  password: ", ENV_WALLET_PW, confirm=True)
-    genesis = node.initialize(dd, node_pw, wallet_pw)
+    genesis, words = node.initialize(dd, node_pw, wallet_pw)
     print(f"Chain initialized in {dd.root.resolve()}\n  genesis: {genesis}")
+    print("\nRECOVERY WORDS – write them down on paper, keep them offline, never share them:\n")
+    for n, w in enumerate(words.split(), 1):
+        print(f"  {n:2}. {w}")
+    print("\nWith these words your keys can be restored if wallet files or passwords are lost.")
 
 
 def cmd_status(dd: DataDir, a):

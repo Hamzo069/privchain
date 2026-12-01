@@ -18,13 +18,13 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, anchor, node, updater
+from . import __version__, anchor, node, report, updater
 from . import tx as txm
 from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
 from .node import DataDir
 from .storage import SQLiteStorage, StorageError
-from .wallet import Wallet, WalletError
+from .wallet import Wallet, WalletError, check_words, new_words
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
@@ -67,7 +67,7 @@ def anchor_info(dd: DataDir, file_sha256: str) -> dict | None:
     if data is None:
         return None
     try:
-        return anchor.info(data)
+        return {**anchor.info(data), "verification": anchor.AnchorStore(dd.ots).get_verification(file_sha256)}
     except anchor.AnchorError:
         return {"file_sha256": file_sha256, "error": "proof file damaged"}
 
@@ -153,7 +153,10 @@ class WriteApi:
             fn = {"/api/init": self.init, "/api/tx": self.add_tx, "/api/block": self.block,
                   "/api/decrypt": self.decrypt, "/api/notarize": self.notarize,
                   "/api/anchor": self.anchor, "/api/anchor/refresh": self.anchor_refresh,
-                  "/api/anchor/export": self.anchor_export, "/api/anchor/open-folder": self.anchor_open, "/api/backup": self.backup,
+                  "/api/anchor/verify": self.anchor_verify, "/api/export": self.export,
+                  "/api/anchor/open-folder": self.anchor_open, "/api/backup": self.backup,
+                  "/api/words/show": self.words_show, "/api/words/setup": self.words_setup,
+                  "/api/words/recover": self.words_recover,
                   "/api/settings": self.settings, "/api/update/check": self.update_check,
                   "/api/update/install": self.update_install}.get(path)
             if fn is None:
@@ -171,7 +174,8 @@ class WriteApi:
         return SQLiteStorage(self.dd.db)
 
     def init(self, b):
-        return {"genesis": node.initialize(self.dd, _str(b, "node_password"), _str(b, "wallet_password"))}
+        genesis, words = node.initialize(self.dd, _str(b, "node_password"), _str(b, "wallet_password"))
+        return {"genesis": genesis, "words": words}
 
     def add_tx(self, b):
         text = _str(b, "text")
@@ -228,18 +232,61 @@ class WriteApi:
             result.append(anchor.info(data))
         return {"anchors": result}
 
-    def anchor_export(self, b):
+    def anchor_verify(self, b):
         h = _str(b, "sha256")
         data = self.anchors.get(h)
         if data is None:
             raise anchor.AnchorError("no proof for this file")
-        self.export_dir.mkdir(parents=True, exist_ok=True)
+        result = anchor.verify_bitcoin(data)
+        self.anchors.put_verification(h, result)
+        return result
+
+    def export(self, b):
+        """PDF report (+ .ots proof if anchored) into the user's proof folder."""
+        h = _str(b, "sha256")
+        self.anchors.path(h)  # validates the hash
+        s = self._store()
+        try:
+            records = [notary_record(s, t, height) for t, height in s.find_digest(h)]
+            chain_valid = Blockchain(s).validate_chain(self.dd.config().get("genesis_hash"))["ok"]
+        finally:
+            s.close()
+        data, info = self.anchors.get(h), anchor_info(self.dd, h)
+        if not records and data is None:
+            raise anchor.AnchorError("file is neither notarized nor anchored")
         name = (b.get("name") or "").strip()
-        # name of the original file only for the user's own folder; never sent anywhere
-        stem = "".join(c for c in name if c.isalnum() or c in " ._-()")[:120] or h[:16]
-        dest = self.export_dir / f"{stem}.ots"
-        dest.write_bytes(data)
-        return {"path": str(dest), "folder": str(self.export_dir)}
+        # the original file name only ends up in the user's own folder and report; never sent anywhere
+        stem = "".join(c for c in name if c.isalnum() or c in " ._-()")[:120].strip(" .") or h[:16]
+        self.export_dir.mkdir(parents=True, exist_ok=True)
+        pdf = self.export_dir / f"{stem} - Nachweis.pdf"
+        pdf.write_bytes(report.proof_report(name, h, records, info, info and info.get("verification"), chain_valid))
+        paths = [str(pdf)]
+        if data is not None:
+            (self.export_dir / f"{stem}.ots").write_bytes(data)
+            paths.append(str(self.export_dir / f"{stem}.ots"))
+        return {"paths": paths, "folder": str(self.export_dir)}
+
+    # -- recovery words ---------------------------------------------------------
+    def words_show(self, b):
+        words = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password")).words
+        if not words:
+            raise WalletError("no recovery words set up yet")
+        return {"words": words}
+
+    def words_setup(self, b):
+        w = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        words = new_words()
+        w.set_words(words)
+        self.dd.update_config(recovery_words=True)
+        return {"words": words}
+
+    def words_recover(self, b):
+        words = check_words(_str(b, "words"))  # fail fast, before scanning the chain
+        s = self._store()
+        try:
+            return node.recover(self.dd, s, words, _str(b, "wallet_password"), b.get("node_password") or "")
+        finally:
+            s.close()
 
     def anchor_open(self, b):
         if self.open_folder is None:
@@ -280,6 +327,7 @@ class WriteApi:
                 raise ValidationError("update_check must be true or false")
             self.dd.update_config(update_check=b["update_check"])
         return {"version": __version__, "update_check": self.dd.config().get("update_check"),
+                "recovery_words": bool(self.dd.config().get("recovery_words")),
                 "updates_configured": bool(updater.UPDATE_PUBKEY), "data_dir": str(self.dd.root),
                 "backup_dir": str(self.backup_root)}
 

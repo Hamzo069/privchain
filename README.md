@@ -1,4 +1,4 @@
-# PrivChain 1.3
+# PrivChain 1.4
 
 Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft vollständig lokal,
 ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
@@ -14,6 +14,9 @@ ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
 - lokaler, nur lesender Web-Explorer (Dashboard, Block- und Transaktionsansicht)
 - **Datei-Notarisierung:** Fingerabdruck (SHA-256) einer Datei speichern und später prüfen, ob sie unverändert ist
 - **Bitcoin-Verankerung (OpenTimestamps, optional):** macht den Zeitpunkt auch gegenüber Dritten nachweisbar
+- **Eigene Bitcoin-Prüfung:** Blockheader von zwei unabhängigen Explorern, Proof-of-Work und Merkle-Wurzel werden lokal geprüft
+- **Nachweis als PDF:** einseitiger Bericht mit Fingerabdruck, Notarisierung, Bitcoin-Block und Prüfanleitung
+- **Wiederherstellungs-Wörter (BIP-39, 24 Wörter):** Schlüssel lassen sich ohne Wallet-Datei wiederherstellen
 
 **Noch nicht implementiert** (bewusst, siehe [Roadmap](#roadmap)): P2P-Netzwerk, schreibende REST-API,
 Token/Kontostände, Smart Contracts, Plugin-Loader, Zero-Knowledge-Proofs.
@@ -164,7 +167,7 @@ der die Datenbank hat.
 python -m unittest discover -s tests -t . -v
 ```
 
-56 Tests (plus ein Test gegen die echten OpenTimestamps-Server, der nur in GitHub Actions läuft) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
+68 Tests (plus zwei Netzwerktests gegen echte OpenTimestamps-Server und Bitcoin-Explorer, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
 Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockkette,
 sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Kette, Backup/Restore,
 Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
@@ -181,6 +184,25 @@ liefert „Nachweis aktualisieren“ die Bitcoin-Bestätigung. „Nachweis-Datei
 `Dokumente\PrivChain Nachweise` ab. Mit ihr und dem Original kann **jeder** den Zeitpunkt unabhängig prüfen,
 z. B. auf opentimestamps.org. PrivChain prüft die Bitcoin-Blockheader nicht selbst, die unabhängige Prüfung
 erfolgt mit der `.ots`-Datei.
+
+**Mit Bitcoin prüfen** (ab 1.4, nur auf Klick): PrivChain holt den Blockheader bei blockstream.info **und**
+mempool.space, verlangt identische Antworten, prüft Blockhash, Proof-of-Work (Mindestschwierigkeit) und dass die
+Merkle-Wurzel zum Nachweis passt. Die Explorer sehen deine IP-Adresse und die Blocknummer.
+
+**Nachweis speichern (PDF)** legt `<Dateiname> - Nachweis.pdf` und, falls verankert, `<Dateiname>.ots` unter
+`Dokumente\PrivChain Nachweise` ab. Der Dateiname steht nur in diesen lokalen Dateien, nirgends sonst.
+
+## Wiederherstellungs-Wörter
+
+- **Neue Ketten (ab 1.4):** Beim Einrichten erscheinen einmalig 24 Wörter (BIP-39). Aus ihnen werden der
+  Node-Schlüssel und alle Transaktionsschlüssel abgeleitet (SLIP-0010, Ed25519, Pfade `7563'/0'/0'` bzw. `7563'/1'/i'`).
+- **Bestehende Ketten:** Unter **Einstellungen → Wörter einrichten**. Ab dann erzeugte Schlüssel sind wiederherstellbar.
+  Ältere Zufallsschlüssel und der Node-Schlüssel der Kette lassen sich nicht nachträglich in Wörter umwandeln,
+  für sie bleibt das **Backup** nötig.
+- **Wiederherstellen:** **Einstellungen → Wallet aus Wörtern wiederherstellen**. Die App durchsucht die Kette nach
+  Transaktionen deiner abgeleiteten Schlüssel. Vorhandene Wallet-Dateien werden umbenannt, nie gelöscht.
+- **Grenze:** Die Wörter stellen Schlüssel wieder her, nicht die Blockchain-Daten. Ohne Netzwerk braucht es dafür weiterhin ein Backup.
+- Wer die Wörter kennt, kann deine Schlüssel nutzen. Nur auf Papier und offline aufbewahren.
 
 Erweitern:
 - **Neuer Transaktionstyp:** in `tx.py` eine Funktion mit `@register_type("name")` anlegen, die den Payload validiert.

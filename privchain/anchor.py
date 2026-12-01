@@ -9,10 +9,16 @@ cannot test whether you anchored a known file. Calendars do see your IP address.
 
 Result: a standard detached `.ots` proof. Together with the original file anyone can verify it
 independently (e.g. on opentimestamps.org) without trusting PrivChain or you.
-Limit: this module does not check Bitcoin block headers itself; "complete" means a calendar
-delivered a Bitcoin attestation. Independent verification is done with the .ots file.
+Verification (`verify_bitcoin`, on explicit request only): the Bitcoin block header is fetched
+from two independent explorers, which must return the identical header; its hash must match,
+it must carry real proof-of-work above a high floor, and its Merkle root must equal the value
+the proof computes. The explorers see the IP address and the block height asked for.
 """
+import hashlib
+import json
 import os
+import ssl
+import urllib.request
 from pathlib import Path
 
 from opentimestamps.calendar import RemoteCalendar
@@ -29,6 +35,10 @@ CALENDARS = (
 )
 TIMEOUT = 15
 USER_AGENT = "privchain"
+EXPLORERS = ("https://blockstream.info/api", "https://mempool.space/api")
+# Every block with an OpenTimestamps attestation (2016+) has a target far below 2^188, so a forged
+# header that passes would need >= 2^68 hashes of work - on top of fooling both explorers over TLS.
+MAX_TARGET = 2 ** 188
 
 
 class AnchorError(Exception):
@@ -104,6 +114,60 @@ def info(data: bytes) -> dict:
             "pending_calendars": sorted({a.uri for a in atts if isinstance(a, PendingAttestation)})}
 
 
+def _https_get(url: str) -> str:
+    if not url.startswith("https://"):
+        raise AnchorError("refusing non-HTTPS URL")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl.create_default_context()) as r:
+        return r.read(4096).decode("ascii", "replace").strip()
+
+
+def _sha256d(b: bytes) -> bytes:
+    return hashlib.sha256(hashlib.sha256(b).digest()).digest()
+
+
+def check_header(header: bytes, block_hash: str) -> None:
+    """Raises AnchorError unless `header` is an 80-byte Bitcoin header with this hash and real proof-of-work."""
+    if len(header) != 80:
+        raise AnchorError("block header has wrong length")
+    h = _sha256d(header)
+    if h[::-1].hex() != block_hash:
+        raise AnchorError("block header does not match its hash")
+    bits = int.from_bytes(header[72:76], "little")
+    target = (bits & 0xFFFFFF) << (8 * ((bits >> 24) - 3))
+    if not 0 < target <= MAX_TARGET or int.from_bytes(h, "little") > target:
+        raise AnchorError("block header lacks valid proof-of-work")
+
+
+def block_header(height: int, explorers=EXPLORERS, get=None) -> tuple[bytes, list[str]]:
+    """The header at `height`; every explorer must answer and all must agree."""
+    get = get or _https_get
+    headers = []
+    for base in explorers:
+        try:
+            block_hash = get(f"{base}/block-height/{height}")
+            header = bytes.fromhex(get(f"{base}/block/{block_hash}/header"))
+        except (OSError, ValueError) as e:
+            raise AnchorError(f"{base.split('/')[2]} not reachable ({type(e).__name__})") from None
+        check_header(header, block_hash)
+        headers.append(header)
+    if len(set(headers)) != 1:
+        raise AnchorError("the explorers disagree about this Bitcoin block")
+    return headers[0], [b.split("/")[2] for b in explorers]
+
+
+def verify_bitcoin(data: bytes, get=None) -> dict:
+    """Check the proof against real Bitcoin block headers. Network access - call only on user request."""
+    for msg, att in _load(data).timestamp.all_attestations():
+        if isinstance(att, BitcoinBlockHeaderAttestation):
+            header, sources = block_header(att.height, get=get)
+            if header[36:68] != msg:  # Merkle root, internal byte order
+                raise AnchorError(f"proof does NOT match Bitcoin block {att.height}")
+            return {"verified": True, "height": att.height, "time": int.from_bytes(header[68:72], "little"),
+                    "sources": sources}
+    raise AnchorError("proof has no Bitcoin attestation yet")
+
+
 class AnchorStore:
     """One .ots proof per file hash in <data>/ots/. Writes are atomic."""
 
@@ -129,3 +193,10 @@ class AnchorStore:
 
     def all(self) -> list[str]:
         return sorted(p.stem for p in self.root.glob("*.ots")) if self.root.exists() else []
+
+    def get_verification(self, file_sha256: str) -> dict | None:
+        p = self.path(file_sha256).with_suffix(".json")
+        return json.loads(p.read_text()) if p.exists() else None
+
+    def put_verification(self, file_sha256: str, result: dict) -> None:
+        self.path(file_sha256).with_suffix(".json").write_text(json.dumps(result))

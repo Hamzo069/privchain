@@ -100,14 +100,39 @@ class AppApiTest(unittest.TestCase):
             self.assertTrue(self.req("POST", "/api/anchor/refresh")[1]["anchors"][0]["complete"])
         self.assertEqual(self.req("GET", f"/api/notary/{h}")[1]["anchor"]["bitcoin_heights"], [870123])
         self.assertEqual(len(self.req("GET", "/api/anchors")[1]["anchors"]), 1)
-        st, ex = self.req("POST", "/api/anchor/export", {"sha256": h, "name": "../Vertrag 2026.pdf"})
+        st, ex = self.req("POST", "/api/export", {"sha256": h, "name": "../Vertrag (2026).pdf"})
         self.assertEqual(st, 200, ex)
-        self.assertEqual(Path(ex["path"]).parent, Path(ex["folder"]))                     # no path traversal
-        self.assertEqual(anchor.info(Path(ex["path"]).read_bytes())["file_sha256"], h)
+        pdf, ots = map(Path, ex["paths"])
+        self.assertTrue(all(p.parent == Path(ex["folder"]) for p in (pdf, ots)))          # no path traversal
+        self.assertEqual(pdf.name, "Vertrag (2026).pdf - Nachweis.pdf")
+        self.assertTrue(pdf.read_bytes().startswith(b"%PDF-1.4"))
+        self.assertEqual(anchor.info(ots.read_bytes())["file_sha256"], h)
+        self.assertEqual(self.req("POST", "/api/export", {"sha256": "ee" * 32})[0], 400)    # neither notarized nor anchored
         st, bk = self.req("POST", "/api/backup")
         self.assertTrue((Path(bk["path"]) / "ots" / f"{h}.ots").exists())                   # proofs are backed up
         self.assertEqual(self.req("POST", "/api/anchor/open-folder")[0], 400)               # no folder opener in tests
         self.assertEqual(self.req("POST", "/api/anchor", {"sha256": "nothex"})[0], 400)
+
+    def test_recovery_words_flow(self):
+        st, r = self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})
+        words = r["words"]
+        self.assertEqual(len(words.split()), 24)
+        self.assertTrue(self.req("POST", "/api/settings")[1]["recovery_words"])
+        self.assertEqual(self.req("POST", "/api/words/show", {"wallet_password": "walletpass1"})[1]["words"], words)
+        self.assertEqual(self.req("POST", "/api/words/show", {"wallet_password": "wrongpass"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/words/setup", {"wallet_password": "walletpass1"})[0], 400)  # already set
+        tx = self.req("POST", "/api/tx", {"text": "a", "wallet_password": "walletpass1"})[1]
+        self.req("POST", "/api/block", {"node_password": "nodepass1"})
+        bad = " ".join(words.split()[:-1] + ["abandon"])
+        self.assertEqual(self.req("POST", "/api/words/recover", {"words": bad, "wallet_password": "newpass12"})[0], 400)
+        st, rec = self.req("POST", "/api/words/recover", {"words": words.upper(), "wallet_password": "newpass12",
+                                                           "node_password": "newnode12"})
+        self.assertEqual((st, rec), (200, {"keys_recovered": 1, "node_key_recovered": True}))
+        self.assertEqual(self.req("POST", "/api/block", {"node_password": "newnode12"})[0], 200)  # recovered node key works
+        self.assertEqual(self.req("POST", "/api/tx", {"text": "b", "wallet_password": "newpass12"})[0], 200)
+        self.assertTrue(list(self.dd.root.glob("user.wallet.before-recovery-*")))  # old file kept
+        self.assertTrue(self.req("GET", "/api/validate")[1]["ok"])
+        self.assertTrue(tx["address"])
 
     def test_write_protection(self):
         body = {"node_password": "nodepass1", "wallet_password": "walletpass1"}

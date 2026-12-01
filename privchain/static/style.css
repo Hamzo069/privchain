@@ -79,3 +79,6 @@ button:disabled { opacity: .6; cursor: wait; }
 .notes li { margin: 4px 0; }
 .anchor { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
 .anchor h2 { margin-top: 8px; }
+.words { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; padding: 16px 16px 16px 40px;
+         background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-family: var(--mono); font-size: 15px; }
+details { margin-top: 12px; } summary { cursor: pointer; font-weight: 500; margin-bottom: 8px; }

@@ -40,6 +40,14 @@ Die Software baut **keine einzige ausgehende Verbindung** auf.
   eingebauten Kalender kontaktiert, nie URLs aus einer Nachweis-Datei (kein SSRF, kein Tracking über präparierte Nachweise).
   Grenze: Die App prüft die Bitcoin-Blockheader nicht selbst, das leistet die unabhängige Prüfung der `.ots`-Datei.
 
+- **Eigene Bitcoin-Prüfung:** nur auf Klick. blockstream.info und mempool.space sehen IP-Adresse und Blocknummer.
+  Aus der Blocknummer lässt sich grob ableiten, wann verankert wurde, aber nicht was.
+
+## Wiederherstellungs-Wörter
+- Sie sind ein vollwertiger Schlüssel. Wer sie sieht, kann alle abgeleiteten Schlüssel nutzen. Sie werden nie im
+  Klartext gespeichert (nur im verschlüsselten Wallet) und nur nach Passworteingabe angezeigt.
+- Malware, die den Bildschirm mitliest, während die Wörter angezeigt werden, kann sie stehlen (siehe Angreifer 5).
+
 ## Was an Anonymität erreichbar ist und was nicht
 
 **Erreicht:** Pseudonymität. Transaktionen tragen keine Namen. Standardmäßig hat jede Transaktion einen eigenen,

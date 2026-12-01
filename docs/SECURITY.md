@@ -20,8 +20,12 @@
 - **SHA-256 statt SHA-3:** breiter unterstützt, hardwarebeschleunigt, keine bekannte Schwäche. SHA-3 kann über `alg` ergänzt werden.
 - **Kein X25519/HKDF in v1:** Es gibt noch keinen Kanal und keinen Empfänger-Schlüsselaustausch, der es braucht.
   Kommt mit dem Netzwerk (Noise/TLS) bzw. mit Empfänger-Verschlüsselung.
-- **Kein BIP39-Mnemonic in v1:** Recovery = verschlüsseltes Backup + Passwort. Eine Mnemonic-Phrase wäre ein
-  zweiter, oft schlechter geschützter Zugang. Sie lohnt erst mit deterministischen Wallets (HD).
+- **BIP-39-Wörter ab 1.4:** bewusst ein zweiter Zugang zu den Schlüsseln. Sie werden beim Einrichten einmal angezeigt,
+  mit Warnung (Papier, offline). Ableitung nach SLIP-0010, nur gehärtete Pfade, wie es Ed25519 verlangt.
+- **Eigene Bitcoin-Prüfung ohne eigenen Bitcoin-Node:** zwei unabhängige Explorer müssen identische Header liefern,
+  dazu Proof-of-Work über einer hohen Mindestschwierigkeit (Ziel ≤ 2^188). Eine Fälschung müsste beide TLS-Verbindungen
+  kompromittieren und zusätzlich ≥ 2^68 Hashes rechnen. Ein eigener Bitcoin-Node wäre stärker, aber für einen
+  Privat-PC unverhältnismäßig.
 - **Schreib-API nur für die eigene App:** Der Token entsteht bei jedem App-Start neu und existiert nur im App-Fenster.
   Der Explorer aus der CLI bleibt nur lesend. Dauerhafte API-Schlüssel für fremde Programme kommen erst mit Bedarf.
 - **Update-Signaturschlüssel in GitHub Actions:** bequem, aber wer das GitHub-Konto übernimmt, kann Updates signieren.
@@ -38,7 +42,7 @@
 | Erzeugung | Ed25519 über OpenSSL-CSPRNG |
 | Speicherung | nur verschlüsselt (Wallet-Datei) |
 | Backup | `privchain backup` kopiert die verschlüsselten Wallets mit |
-| Recovery | `privchain restore` + Passwort |
+| Recovery | `privchain restore` + Passwort, oder (ab 1.4) 24 BIP-39-Wörter → SLIP-0010-Ableitung. Die Wörter liegen verschlüsselt im Wallet und werden nur nach Passworteingabe angezeigt. |
 | Rotation | Nutzer: automatisch (Einmal-Schlüssel). Passwort: `wallet change-password` (neues Salt und Nonce). Authority: erst mit Multi-Authority-Konsens möglich. |
 | Widerruf | nicht in v1. Eine Kette kann nichts „vergessen“. Mit Multi-Authority kann Genesis-Governance Schlüssel entfernen. |
 
@@ -65,6 +69,7 @@
 |---|---|---|
 | `cryptography` ≥ 44 | Ed25519, AES-GCM, Argon2id | Python Cryptographic Authority, OpenSSL-Backend, aktiv gepflegt, regelmäßig geprüft |
 | `opentimestamps` ≥ 0.4.5 | Bitcoin-Verankerung (Referenzbibliothek des OTS-Protokolls, LGPL-3.0) | bringt `python-bitcoinlib` (nur Datenstrukturen, kein Wallet) und `pycryptodomex` (RIPEMD-160/Keccak für OTS-Operationen) mit. Netzwerkzugriff nur auf Nutzeraktion, nur zu fest eingebauten Kalendern. |
+| `mnemonic` ≥ 0.21 | BIP-39-Wörter und Seed (Trezor-Referenzimplementierung, MIT) | reine Python-Bibliothek mit offiziellen Wortlisten. Die Schlüsselableitung (SLIP-0010) liegt in `crypto.py` und ist gegen die offiziellen Testvektoren geprüft. |
 | `pywebview` (nur Desktop-App) | natives Fenster über Microsoft WebView2 | verbreitet, BSD-Lizenz. Lädt keine externen Inhalte, die App zeigt nur die lokale Seite. |
 | `pyinstaller`, Inno Setup (nur Build) | .exe und Installer | laufen nur in GitHub Actions, nicht auf deinem PC |
 | Standardbibliothek | sqlite3, http.server, json, hashlib, secrets, argparse | keine Fremdabhängigkeit |
@@ -81,6 +86,9 @@ Empfehlung: `cryptography` regelmäßig aktualisieren (`pip install -U cryptogra
 |---|---|---|
 | Unit | Signaturen, Verschlüsselung, falsche Passwörter, KDF-Limits, Key-Redaction | `tests/test_crypto_wallet.py` |
 | Unit | Serialisierung, Merkle-Eigenschaften, Tx-Validierung und -Manipulation | `tests/test_chain.py` |
+| Wiederherstellung | SLIP-0010- und BIP-39-Testvektoren, Ableitung, Altwallets, Wiederherstellung inkl. Node-Schlüssel, Altketten | `tests/test_recovery.py`, `tests/test_app.py` |
+| Bitcoin-Prüfung | gültiger Header mit echter Rechenarbeit, abweichende Explorer, Ausfall, falsche Merkle-Wurzel, zu wenig Rechenarbeit; in CI echter Block 840000 | `tests/test_anchor.py` |
+| PDF | Escaping, Struktur, Export ohne Path Traversal | `tests/test_report.py`, `tests/test_app.py` |
 | Verankerung | Stempeln/Aktualisieren, Kalender sehen nie den Datei-Hash, Teil- und Totalausfall, keine fremden URLs, Speicherung, Export ohne Path Traversal, Backup | `tests/test_anchor.py`, `tests/test_app.py` |
 | Netzwerk (nur CI) | echtes Stempeln bei den OpenTimestamps-Kalendern | `tests/test_anchor.py` (`PRIVCHAIN_NETWORK_TESTS=1`) |
 | Notarisierung | Typvalidierung (keine Dateinamen), ausstehend/bestätigt, mehrfach, manipulierter Index, Migration v1→v2, CLI notarize/verify inkl. geänderter Datei, API | `tests/test_chain.py`, `tests/test_app.py`, `tests/test_explorer_cli.py` |

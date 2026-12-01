@@ -9,8 +9,10 @@ here and old data stays readable. No self-made cryptography.
   KDF          Argon2id (RFC 9106)
   encryption   AES-256-GCM (authenticated)
   randomness   OS CSPRNG via `secrets`
+  derivation   SLIP-0010 (Ed25519, hardened only) from a BIP-39 seed
 """
 import hashlib
+import hmac
 import secrets
 
 from cryptography.exceptions import InvalidSignature, InvalidTag
@@ -58,6 +60,16 @@ class SigningKey:
         return f"SigningKey(pub={self.public_hex[:12]}…, priv=<redacted>)"
 
     __str__ = __repr__
+
+
+def derive_key(seed: bytes, path: tuple[int, ...]) -> SigningKey:
+    """SLIP-0010 Ed25519 derivation. Ed25519 only supports hardened children, so every index is hardened."""
+    i = hmac.new(b"ed25519 seed", seed, hashlib.sha512).digest()
+    key, chain = i[:32], i[32:]
+    for index in path:
+        i = hmac.new(chain, b"\x00" + key + (index | 0x80000000).to_bytes(4, "big"), hashlib.sha512).digest()
+        key, chain = i[:32], i[32:]
+    return SigningKey(key)
 
 
 def verify(pub_hex: str, sig_hex: str, msg: bytes) -> bool:

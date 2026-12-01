@@ -106,6 +106,70 @@ class AnchorTest(unittest.TestCase):
                 anchor.info(b"garbage")
 
 
+def mine_header(merkle_root: bytes, time_: int = 1_800_000_000) -> tuple[bytes, str]:
+    """Regtest-difficulty header (bits 0x207fffff) with real, if tiny, proof-of-work."""
+    for nonce in range(1 << 16):
+        hdr = (b"\x00\x00\x00\x20" + bytes(32) + merkle_root + time_.to_bytes(4, "little")
+               + bytes.fromhex("ffff7f20") + nonce.to_bytes(4, "little"))
+        h = anchor._sha256d(hdr)
+        if int.from_bytes(h, "little") <= 0x7fffff << (8 * (0x20 - 3)):
+            return hdr, h[::-1].hex()
+    raise AssertionError("no nonce found")
+
+
+class VerifyBitcoinTest(unittest.TestCase):
+    def proof_and_root(self):
+        with fake_calendars():
+            data, _ = anchor.stamp(H)
+            FakeCalendar.ready = True
+            data, _ = anchor.upgrade(data)
+        msg = next(m for m, a in anchor._load(data).timestamp.all_attestations()
+                   if isinstance(a, BitcoinBlockHeaderAttestation))
+        return data, msg
+
+    def explorer(self, headers):
+        """headers: {explorer_base: (header, hash) or None for offline}"""
+        def get(url):
+            for base, v in headers.items():
+                if url.startswith(base):
+                    if v is None:
+                        raise OSError("offline")
+                    hdr, h = v
+                    return h if "/block-height/" in url else hdr.hex()
+            raise AssertionError(url)
+        return get
+
+    def test_verified(self):
+        data, root = self.proof_and_root()
+        hdr = mine_header(root)
+        with mock.patch.object(anchor, "MAX_TARGET", 2 ** 256):
+            res = anchor.verify_bitcoin(data, get=self.explorer({b: hdr for b in anchor.EXPLORERS}))
+        self.assertEqual(res, {"verified": True, "height": 870123, "time": 1_800_000_000,
+                               "sources": ["blockstream.info", "mempool.space"]})
+
+    def test_rejections(self):
+        data, root = self.proof_and_root()
+        good, other = mine_header(root), mine_header(root, 1_800_000_001)
+        wrong_root = mine_header(bytes(32))
+        cases = {
+            "low work (real floor)": ({b: good for b in anchor.EXPLORERS}, None),
+            "explorers disagree": (dict(zip(anchor.EXPLORERS, [good, other])), 2 ** 256),
+            "one explorer offline": (dict(zip(anchor.EXPLORERS, [good, None])), 2 ** 256),
+            "proof does not match block": ({b: wrong_root for b in anchor.EXPLORERS}, 2 ** 256),
+            "header does not match hash": ({b: (good[0], other[1]) for b in anchor.EXPLORERS}, 2 ** 256),
+        }
+        for name, (headers, floor) in cases.items():
+            with self.subTest(name), mock.patch.object(anchor, "MAX_TARGET", floor or anchor.MAX_TARGET):
+                with self.assertRaises(anchor.AnchorError):
+                    anchor.verify_bitcoin(data, get=self.explorer(headers))
+
+    def test_pending_proof_cannot_be_verified(self):
+        with fake_calendars():
+            data, _ = anchor.stamp(H)
+        with self.assertRaisesRegex(anchor.AnchorError, "no Bitcoin attestation"):
+            anchor.verify_bitcoin(data, get=lambda u: (_ for _ in ()).throw(AssertionError("network")))
+
+
 @unittest.skipUnless(os.environ.get("PRIVCHAIN_NETWORK_TESTS"), "set PRIVCHAIN_NETWORK_TESTS=1 (CI does)")
 class RealCalendarTest(unittest.TestCase):
     def test_real_calendars(self):
@@ -115,3 +179,9 @@ class RealCalendarTest(unittest.TestCase):
         self.assertFalse(info["complete"])
         self.assertTrue(set(info["pending_calendars"]) <= set(anchor.CALENDARS))
         anchor.upgrade(data)  # fresh stamp: must not fail, just stay pending
+
+    def test_real_bitcoin_header(self):
+        """Both explorers deliver the identical, proof-of-work-valid header of a real block."""
+        header, sources = anchor.block_header(840000)  # 2024 halving block
+        self.assertEqual(sources, ["blockstream.info", "mempool.space"])
+        self.assertEqual(int.from_bytes(header[68:72], "little"), 1713571767)  # its timestamp, 2024-04-20
