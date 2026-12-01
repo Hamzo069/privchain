@@ -10,8 +10,8 @@ if (params.get("app")) {
 }
 const TOKEN = sessionStorage.getItem("token");
 const APP = Boolean(TOKEN);
+if (!APP) document.querySelectorAll("#appnav .w").forEach((a) => (a.hidden = true));
 if (APP) {
-  document.getElementById("appnav").hidden = false;
   document.getElementById("brand-sub").hidden = true;
   document.getElementById("foot").textContent = "Lokal · Daten bleiben auf diesem PC · Updates nur mit Zustimmung";
 }
@@ -180,6 +180,79 @@ function updateInfo(u) {
     u.notes ? el("pre", {}, u.notes) : "", btn, out);
 }
 
+// SHA-256 is computed here in the window – the file itself never leaves this page.
+const MAX_HASH_BYTES = 1024 * 1024 * 1024; // shortcut: whole file in memory, 1 GB cap; use `privchain notarize` for bigger files
+async function sha256File(file) {
+  if (file.size > MAX_HASH_BYTES) throw new Error("Datei größer als 1 GB – bitte `privchain notarize <datei>` in PowerShell verwenden.");
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function filesPage() {
+  const input = el("input", { type: "file", id: "file" });
+  const drop = el("label", { class: "drop", for: "file" },
+    el("strong", {}, "Datei auswählen oder hierher ziehen"),
+    el("span", { class: "hint" }, "Die Datei bleibt auf diesem PC. Nur ihr SHA-256-Fingerabdruck wird berechnet."), input);
+  const out = el("div");
+  const handle = async (file) => {
+    if (!file) return;
+    out.replaceChildren(msg(true, "Berechne Fingerabdruck von „" + file.name + "“ …"));
+    try {
+      const hash = await sha256File(file);
+      const res = await api("notary/" + hash);
+      out.replaceChildren(notaryResult(file, hash, res));
+    } catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
+  };
+  input.addEventListener("change", () => handle(input.files[0]));
+  drop.addEventListener("dragover", (ev) => { ev.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (ev) => { ev.preventDefault(); drop.classList.remove("over"); handle(ev.dataTransfer.files[0]); });
+  view.replaceChildren(
+    el("h1", {}, "Dateien notarisieren und prüfen"),
+    el("p", {}, "Speichert den Fingerabdruck einer Datei in der Blockchain. Später kannst du prüfen, ob eine Datei seitdem unverändert ist. " +
+      "Schon ein geändertes Zeichen ergibt einen völlig anderen Fingerabdruck."),
+    drop, out,
+    el("h2", {}, "Gut zu wissen"),
+    el("ul", { class: "notes" },
+      el("li", {}, "Gespeichert wird nur der Fingerabdruck – kein Dateiname, keine Größe, kein Inhalt."),
+      el("li", {}, "Wer dieselbe Datei besitzt und Zugriff auf deine Blockchain hat, kann sehen, dass und wann du sie notarisiert hast."),
+      el("li", {}, "Beweiskraft: Solange nur dein eigener Node existiert, belegt das dir selbst die Unverändertheit. " +
+        "Gegenüber Dritten ist der Zeitpunkt erst mit mehreren Nodes oder einer externen Verankerung belastbar.")),
+  );
+}
+
+function notaryResult(file, hash, res) {
+  const box = el("div", { class: "result" });
+  box.append(kv([["Datei", file.name + " (nur lokal angezeigt)"], ["SHA-256", el("span", { class: "mono" }, hash)]]));
+  if (res.records.length) {
+    const first = res.records.find((r) => r.status === "confirmed");
+    box.append(msg(res.chain_valid, first
+      ? "✓ Notarisiert in Block " + first.block_height + " am " + time(first.block_timestamp) + ". Die Datei ist seitdem unverändert." +
+        (res.chain_valid ? "" : " ACHTUNG: Die Blockchain ist beschädigt – Ergebnis nicht vertrauenswürdig.")
+      : "Notarisierung wartet auf den nächsten Block."));
+    const t = el("table", {}, el("tr", {}, el("th", {}, "Status"), el("th", {}, "Block"), el("th", {}, "Zeit"), el("th", {}, "Transaktion")));
+    for (const r of res.records) {
+      t.append(el("tr", {}, el("td", {}, r.status === "confirmed" ? "bestätigt" : "ausstehend"),
+        el("td", {}, r.block_height !== null ? link("#/block/" + r.block_height, String(r.block_height)) : "–"),
+        el("td", {}, time(r.block_timestamp || r.tx_timestamp)), el("td", {}, link("#/tx/" + r.tx_id, short(r.tx_id)))));
+    }
+    box.append(el("div", { class: "wrap" }, t));
+    if (!first && APP) box.append(el("p", {}, link("#/new-block", "Jetzt Block erzeugen →", "")));
+    return box;
+  }
+  box.append(msg(false, "Diese Datei ist (in dieser Form) nicht notarisiert."));
+  if (APP) {
+    box.append(form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true }],
+      "Fingerabdruck notarisieren", async (v, f) => {
+        const r = await post("notarize", { sha256: hash, wallet_password: v.wallet_password });
+        clearPasswords(f);
+        return el("span", {}, "Notarisierung ", link("#/tx/" + r.id, short(r.id)), " wartet auf den nächsten Block · ",
+          link("#/new-block", "Jetzt Block erzeugen →", ""));
+      }));
+  }
+  return box;
+}
+
 async function startupUpdate() {
   if (!APP) return;
   const banner = document.getElementById("banner");
@@ -308,6 +381,7 @@ async function txPage(id) {
       ["Inhalt", r.encrypted ? "verschlüsselt (Argon2id + AES-256-GCM)" : "Klartext"],
     ]),
     el("h2", {}, "Payload"),
+    r.notary_sha256 ? kv([["Notarisierter Fingerabdruck (SHA-256)", el("span", { class: "mono" }, r.notary_sha256)]]) :
     r.encrypted && APP
       ? form([{ name: "passphrase", type: "password", label: "Passphrase", required: true }], "Entschlüsseln",
           async (v) => el("pre", {}, (await post("decrypt", { id: t.id, passphrase: v.passphrase })).text))
@@ -322,6 +396,7 @@ async function route() {
     if (parts[0] === "block" && parts[1]) await blockPage(parts[1]);
     else if (parts[0] === "blocks" && parts[1]) await blocksPage(parts[1]);
     else if (parts[0] === "tx" && parts[1]) await txPage(parts[1]);
+    else if (parts[0] === "files") filesPage();
     else if (APP && parts[0] === "new-tx") newTxPage();
     else if (APP && parts[0] === "new-block") await newBlockPage();
     else if (APP && parts[0] === "settings") await settingsPage();

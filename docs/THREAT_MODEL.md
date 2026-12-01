@@ -28,6 +28,13 @@ Die Software baut **keine einzige ausgehende Verbindung** auf.
 | 11 | Kompromittierter Schlüssel | teilweise | **Nutzerschlüssel:** Einmal-Schlüssel begrenzen den Schaden auf eine Transaktion. **Authority-Schlüssel:** Angreifer kann neue Blöcke signieren. Abhilfe in v1: Passwort ändern und aus einem Backup prüfen. Echte Rotation und Widerruf brauchen Multi-Authority-Konsens (Phase 5). |
 | 12 | Supply Chain | minimiert | genau eine Laufzeitabhängigkeit (`cryptography`, PyCA, OpenSSL), dazu `pywebview` nur in der Desktop-App. Explorer ohne CDN, Fonts oder externe Skripte. Updates nur signiert und nach Zustimmung. **Grenze:** Wer das GitHub-Konto mit dem Signatur-Secret übernimmt, kann Updates signieren, deshalb 2FA. Siehe SECURITY.md. |
 
+## Notarisierung
+- Gespeichert wird nur SHA-256 der Datei. Ohne die Datei lässt sich der Inhalt nicht ermitteln.
+  **Wer dieselbe Datei hat**, kann aber prüfen, ob und wann sie notarisiert wurde.
+- Der Hash wird im App-Fenster (WebCrypto) bzw. lokal in der CLI berechnet. Die Datei wird nie übertragen.
+- **Beweiskraft:** Mit nur einem Node sind die Zeitstempel selbst ausgestellt. Gegen Rückdatierung durch den Betreiber
+  selbst helfen erst mehrere unabhängige Nodes oder eine externe Verankerung, z. B. OpenTimestamps in Bitcoin (Opt-in, später).
+
 ## Was an Anonymität erreichbar ist und was nicht
 
 **Erreicht:** Pseudonymität. Transaktionen tragen keine Namen. Standardmäßig hat jede Transaktion einen eigenen,

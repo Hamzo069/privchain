@@ -59,12 +59,20 @@ Genesis-Hash mit dem in `node.json` gepinnten Wert.
 | `explorer.py`, `static/` | lokale Lese-API und Web-UI | – |
 | `cli.py`, `node.py` | Bedienung, Datenverzeichnis | – |
 
+### Transaktionstypen
+| Typ | Payload | Zweck |
+|---|---|---|
+| `data` | `{"text": …}` oder `{"sealed": …}` | freie Daten, optional verschlüsselt |
+| `notary` | `{"sha256": <64 hex>}` | Existenznachweis einer Datei. Bewusst ohne Name und Größe. |
+
 ## Speicherung
 SQLite mit `PRAGMA synchronous=FULL`. Blöcke werden als kanonisches JSON gespeichert. Die Tabelle `txs` ist nur
 ein Index (ID → Block, Position), keine zweite Wahrheit. Ein Block wird zusammen mit seinem Index und der
 Entfernung aus dem Mempool in **einer** Transaktion geschrieben. Die Kette lässt sich mit jedem SQLite-Werkzeug
 einsehen und mit `privchain validate` unabhängig vom Webinterface prüfen. Das Schema ist über
-`PRAGMA user_version` versioniert. Eine Datenbank aus einer neueren Softwareversion wird abgelehnt.
+`PRAGMA user_version` versioniert (v2: Tabelle `digests` als Index für notarisierte Hashes). `find_digest` liest
+Treffer immer aus den Blockdaten nach, ein manipulierter Index kann also keinen Nachweis vortäuschen. Die Desktop-App
+migriert beim Start, ältere Schemas bleiben im Nur-Lese-Modus lesbar. Eine Datenbank aus einer neueren Softwareversion wird abgelehnt.
 
 ## Konsens (v1): Proof of Authority
 Ein Node, ein Authority-Schlüssel. Nur Blöcke mit gültiger Signatur eines in Genesis eingetragenen Schlüssels sind gültig.

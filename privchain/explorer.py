@@ -52,7 +52,14 @@ def block_summary(b: dict) -> dict:
 def tx_view(t: dict, height) -> dict:
     return {"tx": t, "status": "confirmed" if height is not None else "pending", "block_height": height,
             "signature_valid": txm.signature_valid(t), "sender_address": txm.address(t["sender"]),
-            "encrypted": isinstance(t.get("payload"), dict) and "sealed" in t["payload"]}
+            "encrypted": isinstance(t.get("payload"), dict) and "sealed" in t["payload"],
+            "notary_sha256": t["payload"].get("sha256") if t.get("type") == "notary" else None}
+
+
+def notary_record(s, t: dict, height) -> dict:
+    return {"tx_id": t["id"], "status": "confirmed" if height is not None else "pending", "block_height": height,
+            "block_timestamp": s.get_block(height)["header"]["timestamp"] if height is not None else None,
+            "tx_timestamp": t["timestamp"], "signature_valid": txm.signature_valid(t)}
 
 
 class Api:
@@ -103,6 +110,10 @@ class Api:
                 b = dict(b)
                 b["txs"] = [{"id": t["id"], "type": t["type"], "timestamp": t["timestamp"]} for t in b["txs"]]
                 return 200, b
+            m = re.fullmatch(r"/api/notary/([0-9a-f]{64})", path)
+            if m:
+                return 200, {"sha256": m.group(1), "chain_valid": chain.validate_chain(self.dd.config().get("genesis_hash"))["ok"],
+                             "records": [notary_record(s, t, h) for t, h in s.find_digest(m.group(1))]}
             m = re.fullmatch(r"/api/tx/([0-9a-f]{64})", path)
             if m:
                 found = s.get_tx(m.group(1))
@@ -123,7 +134,7 @@ class WriteApi:
     def handle(self, path: str, body: dict):
         with self.lock:
             fn = {"/api/init": self.init, "/api/tx": self.add_tx, "/api/block": self.block,
-                  "/api/decrypt": self.decrypt, "/api/backup": self.backup,
+                  "/api/decrypt": self.decrypt, "/api/notarize": self.notarize, "/api/backup": self.backup,
                   "/api/settings": self.settings, "/api/update/check": self.update_check,
                   "/api/update/install": self.update_install}.get(path)
             if fn is None:
@@ -160,6 +171,19 @@ class WriteApi:
         finally:
             s.close()
         return {"id": t["id"], "address": txm.address(key.public_hex)}
+
+    def notarize(self, b):
+        payload = {"sha256": _str(b, "sha256")}
+        txm._validate_notary(payload)  # fail before touching the wallet
+        wallet = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        key = wallet.new_key("one-time")
+        s = self._store()
+        try:
+            t = txm.create(key, "notary", payload)
+            Blockchain(s).submit(t)
+        finally:
+            s.close()
+        return {"id": t["id"]}
 
     def block(self, b):
         authority = Wallet.load(self.dd.node_key, _str(b, "node_password")).first_key()

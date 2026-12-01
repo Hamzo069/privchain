@@ -68,6 +68,22 @@ class AppApiTest(unittest.TestCase):
         self.assertTrue(self.req("POST", "/api/settings", {"update_check": True})[1]["update_check"])
         self.assertEqual(self.req("POST", "/api/settings", {"update_check": "yes"})[0], 400)
 
+    def test_notarize_flow(self):
+        import hashlib
+        self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})
+        h = hashlib.sha256(b"vertrag").hexdigest()
+        self.assertEqual(self.req("GET", f"/api/notary/{h}")[1]["records"], [])
+        st, r = self.req("POST", "/api/notarize", {"sha256": h, "wallet_password": "walletpass1"})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.req("GET", f"/api/notary/{h}")[1]["records"][0]["status"], "pending")
+        self.req("POST", "/api/block", {"node_password": "nodepass1"})
+        res = self.req("GET", f"/api/notary/{h}")[1]
+        self.assertTrue(res["chain_valid"])
+        self.assertEqual((res["records"][0]["status"], res["records"][0]["block_height"]), ("confirmed", 1))
+        self.assertEqual(self.req("GET", f"/api/tx/{r['id']}")[1]["notary_sha256"], h)
+        self.assertEqual(self.req("POST", "/api/notarize", {"sha256": "XYZ", "wallet_password": "walletpass1"})[0], 400)
+        self.assertEqual(self.req("GET", "/api/notary/abc")[0], 404)
+
     def test_write_protection(self):
         body = {"node_password": "nodepass1", "wallet_password": "walletpass1"}
         self.assertEqual(self.req("POST", "/api/init", body, token=None)[0], 403)

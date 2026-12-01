@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .explorer import WriteApi, make_server
 from .node import DataDir
+from .storage import SQLiteStorage
 
 
 def app_home() -> Path:
@@ -38,6 +39,8 @@ def main() -> int:
     home = app_home()
     dd = DataDir(home / "data")
     dd.root.mkdir(parents=True, exist_ok=True)
+    if dd.initialized:
+        SQLiteStorage(dd.db).close()  # opening read-write applies pending schema migrations after an update
     token = secrets.token_urlsafe(32)
     write = WriteApi(dd, home / "backups", on_install=run_installer_and_exit)
     srv = make_server(dd, port=0, write=write, token=token)  # port 0: free random port

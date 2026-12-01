@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "privchain"
-version = "1.1.1"
+version = "1.2.0"
 description = "Private, local-first, privacy-oriented blockchain (learning & development platform)"
 requires-python = ">=3.11"
 dependencies = ["cryptography>=44"]   # 44+ ships Argon2id

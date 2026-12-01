@@ -18,6 +18,10 @@ MIGRATIONS = [
     CREATE TABLE txs (id TEXT PRIMARY KEY, height INTEGER NOT NULL REFERENCES blocks(height), idx INTEGER NOT NULL);
     CREATE TABLE mempool (id TEXT PRIMARY KEY, raw TEXT NOT NULL, seq INTEGER NOT NULL);
     """,
+    # v2: index of notarized file digests (derived data; the block JSON stays the source of truth)
+    """
+    CREATE TABLE digests (sha256 TEXT NOT NULL, tx_id TEXT NOT NULL REFERENCES txs(id), PRIMARY KEY (sha256, tx_id));
+    """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -41,8 +45,9 @@ class SQLiteStorage:
         self.readonly = readonly
         if not readonly:
             self.migrate()
-        elif self.schema_version() != SCHEMA_VERSION:
-            raise StorageError("database schema version mismatch; open it read-write once to migrate")
+        elif self.schema_version() > SCHEMA_VERSION:
+            # older schemas stay readable (e.g. validating an old backup); writers migrate them
+            raise StorageError("database was written by a newer PrivChain version")
 
     # -- schema --------------------------------------------------------------
     def schema_version(self) -> int:
@@ -83,6 +88,9 @@ class SQLiteStorage:
             for i, tx in enumerate(block["txs"]):
                 self.db.execute("INSERT INTO txs(id, height, idx) VALUES (?,?,?)", (tx["id"], block["header"]["height"], i))
                 self.db.execute("DELETE FROM mempool WHERE id=?", (tx["id"],))
+                digest = _digest(tx)
+                if digest:
+                    self.db.execute("INSERT INTO digests(sha256, tx_id) VALUES (?,?)", (digest, tx["id"]))
 
     # -- transactions --------------------------------------------------------
     def get_tx(self, tx_id: str):
@@ -92,6 +100,18 @@ class SQLiteStorage:
             return self.get_block(r[0])["txs"][r[1]], r[0]
         r = self.db.execute("SELECT raw FROM mempool WHERE id=?", (tx_id,)).fetchone()
         return (loads(r[0]), None) if r else None
+
+    def find_digest(self, sha256: str) -> list:
+        """All notarizations of a file hash: [(tx, height_or_None), ...], oldest first, pending last.
+        Results are re-read from block data and re-checked, so a tampered index cannot fake a proof."""
+        out = []
+        for (tx_id,) in self.db.execute("SELECT tx_id FROM digests WHERE sha256=?", (sha256,)).fetchall():
+            found = self.get_tx(tx_id)
+            if found and _digest(found[0]) == sha256:
+                out.append(found)
+        out.sort(key=lambda f: f[1])
+        out += [(t, None) for t in self.mempool() if _digest(t) == sha256]
+        return out
 
     def has_tx(self, tx_id: str) -> bool:
         return self.get_tx(tx_id) is not None
@@ -136,6 +156,12 @@ class SQLiteStorage:
 
     def close(self) -> None:
         self.db.close()
+
+
+def _digest(tx: dict) -> str | None:
+    if tx.get("type") == "notary" and isinstance(tx.get("payload"), dict):
+        return tx["payload"].get("sha256")
+    return None
 
 
 def replace_database(src: str | Path, dest: str | Path) -> Path | None:

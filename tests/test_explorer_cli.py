@@ -56,6 +56,17 @@ class CliExplorerTest(unittest.TestCase):
         self.assertEqual(self.cli("tamper-demo"), 0)
         self.assertEqual(self.cli("validate"), 0)  # demo touched a copy only
 
+    def test_cli_notarize_verify(self):
+        f = Path(self._tmp.name) / "doc.txt"
+        f.write_text("wichtiges Dokument")
+        self.assertEqual(self.cli("verify", str(f)), 3)        # not notarized
+        self.assertEqual(self.cli("notarize", str(f)), 0)
+        self.assertEqual(self.cli("notarize", str(f)), 1)      # duplicate refused
+        self.assertEqual(self.cli("block", "create"), 0)
+        self.assertEqual(self.cli("verify", str(f)), 0)
+        f.write_text("wichtiges Dokument!")                     # changed file
+        self.assertEqual(self.cli("verify", str(f)), 3)
+
     def test_cli_rejects_reinit(self):
         self.assertEqual(self.cli("init"), 1)
 
@@ -69,8 +80,8 @@ class CliExplorerTest(unittest.TestCase):
         r, body = self.get("/api/status")
         s = json.loads(body)
         self.assertEqual(r.status, 200)
-        self.assertEqual(s["height"], 1)
-        self.assertEqual(s["transactions"], 2)
+        self.assertGreaterEqual(s["height"], 1)
+        self.assertGreaterEqual(s["transactions"], 2)
         self.assertEqual(s["genesis_pinned"], s["genesis_hash"])
         self.assertTrue(json.loads(self.get("/api/validate")[1])["ok"])
         self.assertIn("default-src 'none'", r.getheader("Content-Security-Policy"))
@@ -87,7 +98,7 @@ class CliExplorerTest(unittest.TestCase):
 
     def test_blocks_list(self):
         blocks = json.loads(self.get("/api/blocks?limit=5")[1])["blocks"]
-        self.assertEqual([b["height"] for b in blocks], [1, 0])
+        self.assertEqual([b["height"] for b in blocks][-2:], [1, 0])
         self.assertEqual(json.loads(self.get("/api/blocks?before=1")[1])["blocks"][0]["height"], 0)
 
     def test_security(self):

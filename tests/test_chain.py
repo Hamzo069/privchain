@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import unittest
+from unittest import mock
 
 from privchain import block as blk, crypto, tx as txm
 from privchain.chain import Blockchain, ValidationError, make_genesis
@@ -182,9 +183,53 @@ class ChainTest(ChainFixture, unittest.TestCase):
             self.store.backup(dest)  # no overwrite
 
     def test_migrations_idempotent(self):
+        from privchain.storage import SCHEMA_VERSION
         self.store.migrate()
-        self.assertEqual(self.store.schema_version(), 1)
+        self.assertEqual(self.store.schema_version(), SCHEMA_VERSION)
         self.assertEqual(self.store.integrity_check(), "ok")
+
+    def test_migrate_v1_database(self):
+        """A chain created by 1.1.x (schema 1) opens read-only and migrates on the next write open."""
+        import privchain.storage as st
+        self.add_block("old")
+        path = self.dir / "v1.db"
+        with mock.patch.object(st, "MIGRATIONS", st.MIGRATIONS[:1]), mock.patch.object(st, "SCHEMA_VERSION", 1):
+            old = SQLiteStorage(path)
+            for _, _, b in self.store.iter_blocks():
+                old.append_block(b)
+            old.close()
+        ro = SQLiteStorage(path, readonly=True)
+        self.assertEqual(ro.schema_version(), 1)
+        self.assertTrue(Blockchain(ro).validate_chain()["ok"])
+        ro.close()
+        rw = SQLiteStorage(path)
+        self.assertEqual(rw.schema_version(), st.SCHEMA_VERSION)
+        Blockchain(rw).submit(txm.create(crypto.SigningKey(), "notary", {"sha256": "ab" * 32}))
+        Blockchain(rw).produce_block(self.authority)
+        self.assertEqual(len(rw.find_digest("ab" * 32)), 1)
+        self.assertTrue(Blockchain(rw).validate_chain()["ok"])
+        rw.close()
+
+    def test_notary(self):
+        h = crypto.sha256(b"file").hex()
+        with self.assertRaises(txm.TxError):
+            txm.create(crypto.SigningKey(), "notary", {"sha256": h, "name": "vertrag.pdf"})  # no file names
+        with self.assertRaises(txm.TxError):
+            txm.create(crypto.SigningKey(), "notary", {"sha256": h.upper()})
+        self.chain.submit(txm.create(crypto.SigningKey(), "notary", {"sha256": h}))
+        self.assertEqual([x[1] for x in self.store.find_digest(h)], [None])  # pending
+        self.chain.produce_block(self.authority)
+        self.chain.submit(txm.create(crypto.SigningKey(), "notary", {"sha256": h}))
+        self.chain.produce_block(self.authority)
+        self.assertEqual([x[1] for x in self.store.find_digest(h)], [1, 2])
+        self.assertEqual(self.store.find_digest("00" * 32), [])
+
+    def test_tampered_digest_index_cannot_fake_proof(self):
+        self.add_block("x")
+        tx_id = self.store.get_block(1)["txs"][0]["id"]
+        with self.store.db:
+            self.store.db.execute("INSERT INTO digests VALUES (?,?)", ("cd" * 32, tx_id))
+        self.assertEqual(self.store.find_digest("cd" * 32), [])
 
 
 if __name__ == "__main__":

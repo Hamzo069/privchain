@@ -69,3 +69,11 @@ button:disabled { opacity: .6; cursor: wait; }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
 [hidden] { display: none !important; }
 .top-actions { margin: 0 0 16px; }
+.drop { display: grid; gap: 6px; place-items: center; text-align: center; padding: 36px 20px; margin-bottom: 16px;
+        border: 2px dashed var(--line); border-radius: 10px; background: var(--panel); cursor: pointer; }
+.drop:hover, .drop.over { border-color: var(--accent); }
+.drop input { max-width: 100%; }
+.drop .hint { color: var(--muted); font-size: 13px; }
+.result { display: grid; gap: 12px; }
+.notes { color: var(--muted); padding-left: 20px; }
+.notes li { margin: 4px 0; }

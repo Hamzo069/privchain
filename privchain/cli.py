@@ -1,6 +1,7 @@
 """Command line interface:  python -m privchain <command>  (or `privchain <command>`)."""
 import argparse
 import getpass
+import hashlib
 import json
 import os
 import shutil
@@ -92,6 +93,45 @@ def cmd_tx_add(dd: DataDir, a):
     chain.submit(t)
     print(f"transaction {t['id']} added to mempool\n  sender address {txm.address(key.public_hex)}")
     print("run `privchain block create` to include it in a block")
+
+
+def file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_notarize(dd: DataDir, a):
+    chain = open_chain(dd)
+    digest = file_sha256(a.file)
+    if chain.store.find_digest(digest) and not a.again:
+        raise CliError("this file is already notarized – see `privchain verify`, or use --again")
+    wallet = Wallet.load(dd.user_wallet, ask_password("Wallet password: ", ENV_WALLET_PW))
+    t = txm.create(wallet.new_key("one-time"), "notary", {"sha256": digest})
+    chain.submit(t)
+    print(f"SHA-256 {digest}\nnotarization {t['id']} added to mempool – run `privchain block create`")
+    print("(only the hash is stored – not the file, its name or its size)")
+
+
+def cmd_verify(dd: DataDir, a):
+    chain = open_chain(dd)
+    digest = file_sha256(a.file)
+    found = chain.store.find_digest(digest)
+    print(f"SHA-256 {digest}")
+    if not found:
+        print("NOT notarized in this chain (or the file was changed)")
+        return 3
+    valid = chain.validate_chain(dd.config().get("genesis_hash"))["ok"]
+    for t, height in found:
+        if height is None:
+            print(f"  pending (not yet in a block)  tx {t['id']}")
+        else:
+            ts = chain.store.get_block(height)["header"]["timestamp"]
+            print(f"  notarized in block {height} at {fmt_time(ts)}  tx {t['id']}")
+    print(f"chain integrity: {'valid' if valid else 'INVALID – result not trustworthy'}")
+    return 0 if valid else 2
 
 
 def cmd_tx_show(dd: DataDir, a):
@@ -247,6 +287,14 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("id")
     show.add_argument("--decrypt", action="store_true")
     show.set_defaults(fn=cmd_tx_show)
+
+    no = sub.add_parser("notarize", help="store a file's SHA-256 (proof of existence)")
+    no.add_argument("file")
+    no.add_argument("--again", action="store_true", help="notarize again even if already present")
+    no.set_defaults(fn=cmd_notarize)
+    ve = sub.add_parser("verify", help="check whether a file is notarized and unchanged")
+    ve.add_argument("file")
+    ve.set_defaults(fn=cmd_verify)
 
     bl = sub.add_parser("block", help="blocks").add_subparsers(dest="sub", required=True)
     bl.add_parser("create", help="produce a block from pending transactions").set_defaults(fn=cmd_block_create)

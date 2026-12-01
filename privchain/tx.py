@@ -82,6 +82,16 @@ def _validate_data(payload):
     raise TxError('data payload must be {"text": ...} or {"sealed": ...}')
 
 
+@register_type("notary")
+def _validate_notary(payload):
+    """Proof of existence: only the SHA-256 of a file – no name, size or content (privacy)."""
+    if not isinstance(payload, dict) or set(payload) != {"sha256"}:
+        raise TxError('notary payload must be {"sha256": <64 hex chars>}')
+    h = payload["sha256"]
+    if not _is_hex(h, 64) or h != h.lower():
+        raise TxError("sha256 must be 64 lowercase hex characters")
+
+
 def address(pub_hex: str) -> str:
     """Display address derived from a public key. Contains no personal data."""
     return "pc1" + crypto.sha256(bytes.fromhex(pub_hex))[:20].hex()

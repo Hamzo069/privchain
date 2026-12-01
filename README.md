@@ -1,4 +1,4 @@
-# PrivChain 1.1
+# PrivChain 1.2
 
 Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft vollständig lokal,
 ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
@@ -12,6 +12,7 @@ ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
 - optional verschlüsselte Transaktionsinhalte
 - SQLite-Speicher mit Migrationen, Backup, validiertem Restore und Integritätsprüfung
 - lokaler, nur lesender Web-Explorer (Dashboard, Block- und Transaktionsansicht)
+- **Datei-Notarisierung:** Fingerabdruck (SHA-256) einer Datei speichern und später prüfen, ob sie unverändert ist
 
 **Noch nicht implementiert** (bewusst, siehe [Roadmap](#roadmap)): P2P-Netzwerk, schreibende REST-API,
 Token/Kontostände, Smart Contracts, Plugin-Loader, Zero-Knowledge-Proofs.
@@ -98,6 +99,8 @@ Statt `privchain` geht immer auch `python -m privchain`.
 | `privchain tx add --text "…" --encrypt` | Inhalt mit Passphrase verschlüsseln |
 | `privchain tx add --text "…" --from-address pc1…` | bewusst eine bestehende Adresse wiederverwenden |
 | `privchain tx show <id> [--decrypt]` | Transaktion anzeigen, ggf. entschlüsseln |
+| `privchain notarize <datei>` | SHA-256 einer Datei als Transaktion speichern (nur der Hash, kein Name) |
+| `privchain verify <datei>` | prüfen, ob/wann die Datei notarisiert wurde und unverändert ist (Exit 0 = ja, 3 = nein) |
 | `privchain block create` | wartende Transaktionen in einen neuen Block aufnehmen |
 | `privchain block show <höhe\|hash>` | Block als JSON |
 | `privchain validate` | Kette + Datenbank prüfen (Exit-Code 0 = gültig, 2 = ungültig) |
@@ -158,11 +161,16 @@ der die Datenbank hat.
 python -m unittest discover -s tests -t . -v
 ```
 
-44 Tests decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
+49 Tests decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
 Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockkette,
 sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Kette, Backup/Restore,
 Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
 die Schreib-API der App (Token, CSRF, falsche Passwörter) und den Updater (Signatur, Downgrade, manipulierte Datei).
+
+Notarisierung: in der App unter **Dateien** eine Datei wählen oder hineinziehen. Der Fingerabdruck wird im
+App-Fenster berechnet, die Datei verlässt den PC nicht. **Grenze:** Mit nur einem eigenen Node beweist das dir selbst,
+dass die Datei unverändert ist. Gegenüber Dritten ist der Zeitpunkt erst mit mehreren Nodes oder einer externen
+Verankerung belastbar, denn wer allein eine Kette betreibt, könnte eine neue Kette mit zurückdatierten Zeiten bauen.
 
 Erweitern:
 - **Neuer Transaktionstyp:** in `tx.py` eine Funktion mit `@register_type("name")` anlegen, die den Payload validiert.
