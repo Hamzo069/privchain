@@ -7,6 +7,10 @@ Actions -> New repository secret, name UPDATE_SIGNING_KEY. Also store it in your
 Whoever has this key can publish updates that every installed PrivChain accepts.
 If it is lost, installed apps can no longer be updated automatically (reinstall manually).
 """
+import sys as _sys
+from pathlib import Path as _Path
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))  # run from anywhere, no install needed
 from privchain.crypto import SigningKey
 
 k = SigningKey()
