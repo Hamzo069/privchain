@@ -20,6 +20,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 UninstallDisplayIcon={app}\PrivChain.exe
+SetupIconFile=assets\privchain.ico
 
 [Languages]
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"

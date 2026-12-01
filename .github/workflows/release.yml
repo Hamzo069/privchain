@@ -52,7 +52,7 @@ jobs:
       - run: pip install ".[app]" pyinstaller
       - run: python -m unittest discover -s tests -t .
       - name: Build exe
-        run: pyinstaller --noconfirm --windowed --name PrivChain --collect-data privchain packaging/launcher.py
+        run: pyinstaller --noconfirm --windowed --name PrivChain --icon packaging/assets/privchain.ico --collect-data privchain packaging/launcher.py
       - name: Smoke test (static files bundled)
         shell: bash
         run: test -f dist/PrivChain/_internal/privchain/static/app.js

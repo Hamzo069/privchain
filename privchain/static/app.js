@@ -12,6 +12,7 @@ const TOKEN = sessionStorage.getItem("token");
 const APP = Boolean(TOKEN);
 if (APP) {
   document.getElementById("appnav").hidden = false;
+  document.getElementById("brand-sub").hidden = true;
   document.getElementById("foot").textContent = "Lokal · Daten bleiben auf diesem PC · Updates nur mit Zustimmung";
 }
 
@@ -154,6 +155,7 @@ async function settingsPage() {
   view.replaceChildren(
     el("h1", {}, "Einstellungen"),
     el("h2", {}, "Updates"),
+    el("p", {}, "Installierte Version: ", el("strong", {}, st.version)),
     el("p", {}, st.updates_configured
       ? "Nur wenn aktiviert, fragt die App bei GitHub nach einer neuen Version. Dabei sieht GitHub deine IP-Adresse, sonst wird nichts übertragen. Updates werden nur installiert, wenn ihre Signatur gültig ist."
       : "Diese Version wurde ohne Update-Schlüssel gebaut – Updates sind deaktiviert."),

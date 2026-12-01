@@ -28,7 +28,8 @@ from .wallet import Wallet, WalletError
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-          "/style.css": ("style.css", "text/css")}
+          "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png"),
+          "/favicon.ico": ("icon.png", "image/png")}
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BODY = 64 * 1024
 USER_ERRORS = (ValidationError, WalletError, CryptoError, StorageError, txm.TxError,
@@ -191,7 +192,7 @@ class WriteApi:
             if not isinstance(b["update_check"], bool):
                 raise ValidationError("update_check must be true or false")
             self.dd.update_config(update_check=b["update_check"])
-        return {"update_check": self.dd.config().get("update_check"),
+        return {"version": __version__, "update_check": self.dd.config().get("update_check"),
                 "updates_configured": bool(updater.UPDATE_PUBKEY), "data_dir": str(self.dd.root),
                 "backup_dir": str(self.backup_root)}
 
@@ -235,7 +236,7 @@ def make_handler(api: Api, port: int, write: WriteApi | None = None, token: str 
 
         def _send(self, status, body: bytes, ctype):
             self.send_response(status)
-            self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+            self.send_header("Content-Type", ctype if ctype.startswith("image/") else f"{ctype}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             for k, v in SECURITY_HEADERS.items():
                 self.send_header(k, v)
