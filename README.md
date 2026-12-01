@@ -53,11 +53,10 @@ Einmalig:
    Passwortmanager. **Geht er verloren, bekommen installierte Apps keine automatischen Updates mehr.**
 2. Auf dem GitHub-Konto Zwei-Faktor-Anmeldung aktivieren. Wer das Konto übernimmt, kann Updates signieren.
 
-Pro Release: Version in `pyproject.toml` und `privchain/__init__.py` erhöhen, committen, Tag pushen:
-```bash
-git tag v1.1.0 && git push origin v1.1.0
-```
-GitHub Actions testet, baut `PrivChain.exe`, erstellt den Installer, signiert ihn und veröffentlicht das Release.
+Pro Release: Version in `pyproject.toml` **und** `privchain/__init__.py` erhöhen (z. B. 1.1.0 → 1.2.0) und auf
+`main` pushen. Gibt es für diese Version noch kein Release, testet GitHub Actions automatisch, baut `PrivChain.exe`,
+erstellt den Installer, signiert ihn und veröffentlicht das Release mit dem Tag `v<version>`. Pushes ohne
+Versionsänderung lösen kein Release aus. Manuell: Actions → release → „Run workflow“.
 
 ## Voraussetzungen
 
