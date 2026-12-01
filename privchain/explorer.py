@@ -18,10 +18,11 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, anchor, node, report, updater
+from . import __version__, anchor, node, report, tokens, updater
 from . import tx as txm
 from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
+from .ledger import LedgerError
 from .node import DataDir
 from .storage import SQLiteStorage, StorageError
 from .wallet import Wallet, WalletError, check_words, new_words
@@ -33,7 +34,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BODY = 64 * 1024
 USER_ERRORS = (ValidationError, WalletError, CryptoError, StorageError, txm.TxError,
-               updater.UpdateError, anchor.AnchorError, FileExistsError)
+               updater.UpdateError, anchor.AnchorError, LedgerError, FileExistsError)
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -53,7 +54,8 @@ def tx_view(t: dict, height) -> dict:
     return {"tx": t, "status": "confirmed" if height is not None else "pending", "block_height": height,
             "signature_valid": txm.signature_valid(t), "sender_address": txm.address(t["sender"]),
             "encrypted": isinstance(t.get("payload"), dict) and "sealed" in t["payload"],
-            "notary_sha256": t["payload"].get("sha256") if t.get("type") == "notary" else None}
+            "notary_sha256": t["payload"].get("sha256") if t.get("type") == "notary" else None,
+            "token": t["payload"] if t.get("type") in ("token_create", "transfer") else None}
 
 
 def notary_record(s, t: dict, height) -> dict:
@@ -125,6 +127,11 @@ class Api:
                 return 200, {"sha256": m.group(1), "chain_valid": chain.validate_chain(self.dd.config().get("genesis_hash"))["ok"],
                              "records": [notary_record(s, t, h) for t, h in s.find_digest(m.group(1))],
                              "anchor": anchor_info(self.dd, m.group(1))}
+            if path == "/api/tokens":
+                return 200, {"tokens": tokens.token_list(s)}
+            m = re.fullmatch(r"/api/address/(pc1[0-9a-f]{40})", path)
+            if m:
+                return 200, {"address": m.group(1), "balances": tokens.address_balances(s, m.group(1))}
             if path == "/api/anchors":
                 return 200, {"anchors": [anchor_info(self.dd, h) for h in anchor.AnchorStore(self.dd.ots).all()]}
             m = re.fullmatch(r"/api/tx/([0-9a-f]{64})", path)
@@ -157,6 +164,8 @@ class WriteApi:
                   "/api/anchor/open-folder": self.anchor_open, "/api/backup": self.backup,
                   "/api/words/show": self.words_show, "/api/words/setup": self.words_setup,
                   "/api/words/recover": self.words_recover,
+                  "/api/token/create": self.token_create, "/api/token/send": self.token_send,
+                  "/api/token/receive": self.token_receive, "/api/token/balances": self.token_balances,
                   "/api/settings": self.settings, "/api/update/check": self.update_check,
                   "/api/update/install": self.update_install}.get(path)
             if fn is None:
@@ -265,6 +274,36 @@ class WriteApi:
             (self.export_dir / f"{stem}.ots").write_bytes(data)
             paths.append(str(self.export_dir / f"{stem}.ots"))
         return {"paths": paths, "folder": str(self.export_dir)}
+
+    # -- tokens -------------------------------------------------------------------
+    def _wallet_and_store(self, b):
+        wallet = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        return wallet, self._store()
+
+    def token_create(self, b):
+        wallet, s = self._wallet_and_store(b)
+        try:
+            t = tokens.create_token(Blockchain(s), wallet, _str(b, "symbol"), _str(b, "name"), b.get("supply"))
+        finally:
+            s.close()
+        return {"id": t["id"], "symbol": t["payload"]["symbol"]}
+
+    def token_send(self, b):
+        wallet, s = self._wallet_and_store(b)
+        try:
+            return {"ids": tokens.send(Blockchain(s), wallet, _str(b, "symbol"), _str(b, "to"), b.get("amount"))}
+        finally:
+            s.close()
+
+    def token_receive(self, b):
+        return {"address": tokens.receive_address(Wallet.load(self.dd.user_wallet, _str(b, "wallet_password")))}
+
+    def token_balances(self, b):
+        wallet, s = self._wallet_and_store(b)
+        try:
+            return {"tokens": tokens.balances(s, wallet)}
+        finally:
+            s.close()
 
     # -- recovery words ---------------------------------------------------------
     def words_show(self, b):

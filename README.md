@@ -1,4 +1,4 @@
-# PrivChain 1.4
+# PrivChain 1.5
 
 Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft vollständig lokal,
 ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
@@ -17,6 +17,7 @@ ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
 - **Eigene Bitcoin-Prüfung:** Blockheader von zwei unabhängigen Explorern, Proof-of-Work und Merkle-Wurzel werden lokal geprüft
 - **Nachweis als PDF:** einseitiger Bericht mit Fingerabdruck, Notarisierung, Bitcoin-Block und Prüfanleitung
 - **Wiederherstellungs-Wörter (BIP-39, 24 Wörter):** Schlüssel lassen sich ohne Wallet-Datei wiederherstellen
+- **Eigene Token (Lernwährung):** erstellen, empfangen, senden, Kontostände. Die Kette verhindert Überziehen und Doppelausgaben.
 
 **Noch nicht implementiert** (bewusst, siehe [Roadmap](#roadmap)): P2P-Netzwerk, schreibende REST-API,
 Token/Kontostände, Smart Contracts, Plugin-Loader, Zero-Knowledge-Proofs.
@@ -167,7 +168,7 @@ der die Datenbank hat.
 python -m unittest discover -s tests -t . -v
 ```
 
-68 Tests (plus zwei Netzwerktests gegen echte OpenTimestamps-Server und Bitcoin-Explorer, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
+78 Tests (plus zwei Netzwerktests gegen echte OpenTimestamps-Server und Bitcoin-Explorer, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
 Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockkette,
 sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Kette, Backup/Restore,
 Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
@@ -191,6 +192,25 @@ Merkle-Wurzel zum Nachweis passt. Die Explorer sehen deine IP-Adresse und die Bl
 
 **Nachweis speichern (PDF)** legt `<Dateiname> - Nachweis.pdf` und, falls verankert, `<Dateiname>.ots` unter
 `Dokumente\PrivChain Nachweise` ab. Der Dateiname steht nur in diesen lokalen Dateien, nirgends sonst.
+
+## Token (Lernwährung, kein echter Geldwert)
+
+| Aktion | App (Seite **Token**) | Kommandozeile |
+|---|---|---|
+| Token erstellen | „Neuen Token erstellen“: Kürzel, Name, Gesamtmenge | `privchain token create PUNKT "Vereinspunkte" 10000` |
+| Empfangen | „Neue Empfangsadresse“ | `privchain token receive` |
+| Senden | Kürzel, Empfänger `pc1…`, Menge | `privchain token send PUNKT pc1… 250` |
+| Guthaben | „Guthaben anzeigen“ | `privchain token balance` |
+
+Danach wie immer **Block erzeugen**. So funktioniert es:
+- **Feste Menge:** Die Gesamtmenge wird beim Erstellen festgelegt und kann nie erhöht werden, auch nicht vom Ersteller.
+- **Kontostände:** Jede Adresse hat ein Guthaben. Die Kette berechnet es aus allen Blöcken neu und lehnt jede Überweisung
+  ohne Deckung ab, auch wenn ein Block korrekt signiert ist. Doppelt ausgeben ist unmöglich.
+- **Wechselgeld:** Beim Senden geht der Rest des Guthabens der Absenderadresse auf eine **neue eigene Adresse**. Die alte
+  Adresse ist danach leer und wird nie wieder benutzt. Für Zahlungen an dich erzeugst du jedes Mal eine neue Empfangsadresse.
+- **Mehrere Adressen:** Reicht keine einzelne Adresse, zahlt die Wallet aus mehreren (größte zuerst), eine Überweisung je Adresse.
+- **Grenzen:** nur ganze Einheiten. Kontostände sind öffentlich in der Kette, Beträge nicht verschlüsselt. Solange nur dein
+  Node existiert, bestimmst du allein, was gilt.
 
 ## Wiederherstellungs-Wörter
 

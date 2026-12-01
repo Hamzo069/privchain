@@ -82,3 +82,5 @@ button:disabled { opacity: .6; cursor: wait; }
 .words { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; padding: 16px 16px 16px 40px;
          background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-family: var(--mono); font-size: 15px; }
 details { margin-top: 12px; } summary { cursor: pointer; font-weight: 500; margin-bottom: 8px; }
+.select { user-select: all; }
+form.panel input[type=number] { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); width: 100%; }

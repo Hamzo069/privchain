@@ -64,6 +64,14 @@ Genesis-Hash mit dem in `node.json` gepinnten Wert.
 |---|---|---|
 | `data` | `{"text": …}` oder `{"sealed": …}` | freie Daten, optional verschlüsselt |
 | `notary` | `{"sha256": <64 hex>}` | Existenznachweis einer Datei. Bewusst ohne Name und Größe. |
+| `token_create` | `{"symbol", "name", "supply", "to"}` | Token mit fester Menge, alles an `to` |
+| `transfer` | `{"token", "to", "amount"[, "change"]}` | Überweisung vom Signierer. Mit `change` wandert der Rest auf eine neue Adresse. |
+
+### Zustand (Ledger)
+`ledger.py` berechnet Kontostände durch Nachspielen aller Blöcke. Gespeichert wird kein Zustand, die Blöcke sind die
+einzige Wahrheit. `validate_block` wendet jeden Block auf eine Kopie des Zustands an, und nur gültige Blöcke ändern ihn.
+Damit prüfen Einreichen, Blockproduktion und `validate_chain` dieselben Regeln. Abkürzung: Der Zustand wird bei jedem
+Aufruf neu berechnet (O(Kettenlänge)). Ein Zwischenspeicher kommt, wenn Ketten groß werden.
 
 ## Speicherung
 SQLite mit `PRAGMA synchronous=FULL`. Blöcke werden als kanonisches JSON gespeichert. Die Tabelle `txs` ist nur

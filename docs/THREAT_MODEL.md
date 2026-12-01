@@ -43,6 +43,12 @@ Die Software baut **keine einzige ausgehende Verbindung** auf.
 - **Eigene Bitcoin-Prüfung:** nur auf Klick. blockstream.info und mempool.space sehen IP-Adresse und Blocknummer.
   Aus der Blocknummer lässt sich grob ableiten, wann verankert wurde, aber nicht was.
 
+## Token
+- Kontostände und Beträge sind für jeden mit Zugriff auf die Kette sichtbar. Wechselgeld-Adressen und neue Empfangsadressen
+  pro Zahlung erschweren die Verknüpfung, verhindern sie aber nicht: Wer Beträge und Zeitpunkte vergleicht, kann
+  Zusammenhänge erraten. Abhilfe wären vertrauliche Beträge (Nr. 9 auf der Liste).
+- Kein Geldwert und keine Börse. Mit einem einzigen Node ist der Betreiber die alleinige Instanz.
+
 ## Wiederherstellungs-Wörter
 - Sie sind ein vollwertiger Schlüssel. Wer sie sieht, kann alle abgeleiteten Schlüssel nutzen. Sie werden nie im
   Klartext gespeichert (nur im verschlüsselten Wallet) und nur nach Passworteingabe angezeigt.

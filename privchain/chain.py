@@ -5,6 +5,7 @@ from . import block as blk
 from . import tx as txm
 from .consensus import ENGINES, Consensus, ConsensusError, ProofOfAuthority
 from .crypto import SigningKey
+from .ledger import Ledger, LedgerError
 from .storage import SQLiteStorage
 
 MAX_FUTURE_DRIFT = 120  # seconds a block timestamp may lie in the future
@@ -40,7 +41,8 @@ def consensus_from_genesis(genesis: dict, key: SigningKey | None = None) -> Cons
 
 
 def validate_block(b: dict, prev: dict | None, consensus: Consensus, now: int | None = None,
-                   seen_tx_ids: set | None = None) -> None:
+                   seen_tx_ids: set | None = None, ledger: Ledger | None = None) -> None:
+    """ledger: token state before this block; it is advanced in place when the block is valid."""
     """Full validation of one block against its predecessor. Raises ValidationError."""
     if not isinstance(b, dict) or set(b) != {"header", "hash", "txs"}:
         raise ValidationError("block has missing or unexpected fields")
@@ -86,6 +88,14 @@ def validate_block(b: dict, prev: dict | None, consensus: Consensus, now: int | 
         consensus.verify(h, computed)
     except ConsensusError as e:
         raise ValidationError(f"block {h['height']}: {e}") from None
+    if ledger is not None:
+        trial = ledger.copy()
+        for t in txs:
+            try:
+                trial.apply(t)
+            except LedgerError as e:
+                raise ValidationError(f"block {h['height']}: {e}") from None
+        ledger.balances, ledger.tokens = trial.balances, trial.tokens
     if seen_tx_ids is not None:
         seen_tx_ids |= ids
 
@@ -117,25 +127,30 @@ class Blockchain:
             raise ValidationError(f"invalid transaction: {e}") from None
         if self.store.has_tx(t["id"]):
             raise ValidationError("transaction already known")
+        try:  # token rules against confirmed + pending state
+            Ledger.from_store(self.store, include_mempool=True).apply(t)
+        except LedgerError as e:
+            raise ValidationError(str(e)) from None
         self.store.mempool_add(t)
         return t["id"]
 
     def produce_block(self, authority: SigningKey) -> dict:
         consensus = consensus_from_genesis(self.genesis, authority)
         prev = self.store.get_block(self.store.height())
-        txs = []
+        txs, ledger = [], Ledger.from_store(self.store)
         for t in self.store.mempool(blk.MAX_TXS_PER_BLOCK):
             try:
                 txm.validate(t)
+                ledger.apply(t)
                 txs.append(t)
-            except txm.TxError:
-                self.store.mempool_remove(t["id"])  # tampered/invalid pending tx: drop it
+            except (txm.TxError, LedgerError):
+                self.store.mempool_remove(t["id"])  # tampered or no longer valid (e.g. double spend): drop it
         header = {"version": blk.BLOCK_VERSION, "height": prev["header"]["height"] + 1,
                   "timestamp": max(int(time.time()), prev["header"]["timestamp"]),
                   "prev_hash": prev["hash"], "merkle_root": blk.merkle_root([t["id"] for t in txs]),
                   "tx_count": len(txs), "consensus": None, "extra": {}}
         b = _seal(header, txs, consensus)
-        validate_block(b, prev, consensus)
+        validate_block(b, prev, consensus, ledger=Ledger.from_store(self.store))
         self.store.append_block(b)
         return b
 
@@ -145,7 +160,7 @@ class Blockchain:
         expected_genesis: genesis hash pinned outside the database (node.json). Without it,
         someone with write access to the DB could replace the whole chain incl. genesis.
         """
-        errors, prev, consensus, seen, count = [], None, None, set(), 0
+        errors, prev, consensus, seen, count, ledger = [], None, None, set(), 0, Ledger()
         try:
             for height, stored_hash, b in self.store.iter_blocks():
                 count += 1
@@ -155,7 +170,7 @@ class Blockchain:
                     consensus = consensus_from_genesis(b)
                 if height != b["header"]["height"] or stored_hash != b["hash"]:
                     raise ValidationError(f"block {height}: database index does not match block data")
-                validate_block(b, prev, consensus, seen_tx_ids=seen)
+                validate_block(b, prev, consensus, seen_tx_ids=seen, ledger=ledger)
                 prev = b
             if count == 0:
                 errors.append("chain is empty (not initialized)")

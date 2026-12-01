@@ -146,6 +146,80 @@ function wordsSettings(st) {
   return box;
 }
 
+// --- Tokens ---------------------------------------------------------------------------------
+const toInt = (v) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 1) throw new Error("Bitte eine ganze Zahl ≥ 1 eingeben."); return n; };
+const fmtNum = (n) => n.toLocaleString("de-DE");
+
+async function tokensPage() {
+  const all = await api("tokens");
+  const list = el("table", {}, el("tr", {}, el("th", {}, "Kürzel"), el("th", {}, "Name"), el("th", {}, "Gesamtmenge"), el("th", {}, "Adressen mit Guthaben")));
+  for (const t of all.tokens) list.append(el("tr", {}, el("td", { class: "mono" }, t.symbol), el("td", {}, t.name),
+    el("td", {}, fmtNum(t.supply)), el("td", {}, String(t.holders))));
+  const parts = [el("h1", {}, "Token"),
+    el("p", {}, "Eigene Lern-Token ohne echten Geldwert. Die Blockchain prüft bei jeder Überweisung, ob genug Guthaben da ist – " +
+      "doppelt ausgeben oder ins Minus gehen ist unmöglich.")];
+  if (APP) {
+    const pw = { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true };
+    const balOut = el("div");
+    parts.push(
+      el("h2", {}, "Mein Guthaben"),
+      form([pw], "Guthaben anzeigen", async (v, f) => {
+        const r = await post("token/balances", { wallet_password: v.wallet_password });
+        clearPasswords(f);
+        if (!r.tokens.length) return "Noch keine Token. Erstelle unten einen oder lass dir welche schicken.";
+        const t = el("table", {}, el("tr", {}, el("th", {}, "Token"), el("th", {}, "Bestätigt"), el("th", {}, "inkl. ausstehend")));
+        for (const x of r.tokens) t.append(el("tr", {}, el("td", {}, x.symbol + " – " + x.name), el("td", {}, fmtNum(x.confirmed)),
+          el("td", {}, x.pending !== x.confirmed ? fmtNum(x.pending) : "–")));
+        return el("div", { class: "wrap" }, t);
+      }), balOut,
+      el("h2", {}, "Empfangen"),
+      el("p", {}, "Gib für jede Zahlung eine neue Adresse heraus – so lässt sich nicht verknüpfen, wer dir was geschickt hat."),
+      form([pw], "Neue Empfangsadresse", async (v, f) => {
+        const r = await post("token/receive", { wallet_password: v.wallet_password });
+        clearPasswords(f);
+        return el("span", {}, "Deine Adresse: ", el("span", { class: "mono select" }, r.address));
+      }),
+      el("h2", {}, "Senden"),
+      form([
+        { name: "symbol", type: "text", label: "Token-Kürzel", required: true },
+        { name: "to", type: "text", label: "Empfänger-Adresse (pc1…)", required: true },
+        { name: "amount", type: "number", label: "Menge", required: true },
+        pw,
+      ], "Senden", async (v, f) => {
+        const r = await post("token/send", { symbol: v.symbol.trim().toUpperCase(), to: v.to.trim(), amount: toInt(v.amount),
+          wallet_password: v.wallet_password });
+        clearPasswords(f);
+        return el("span", {}, r.ids.length + " Überweisung(en) warten auf den nächsten Block. Der Rest deines Guthabens " +
+          "geht dabei auf eine neue eigene Adresse (Wechselgeld). · ", link("#/new-block", "Jetzt Block erzeugen →", ""));
+      }),
+      el("details", {}, el("summary", {}, "Neuen Token erstellen"),
+        el("p", {}, "Die Gesamtmenge wird einmalig festgelegt und landet komplett bei dir. Danach kann niemand – auch du nicht – " +
+          "mehr davon erzeugen."),
+        form([
+          { name: "symbol", type: "text", label: "Kürzel (2–8 Zeichen, A–Z und 0–9, z. B. PUNKT)", required: true },
+          { name: "name", type: "text", label: "Name (z. B. Vereinspunkte)", required: true },
+          { name: "supply", type: "number", label: "Gesamtmenge", required: true },
+          pw,
+        ], "Token erstellen", async (v, f) => {
+          const r = await post("token/create", { symbol: v.symbol.trim().toUpperCase(), name: v.name, supply: toInt(v.supply),
+            wallet_password: v.wallet_password });
+          clearPasswords(f);
+          return el("span", {}, "Token " + r.symbol + " wartet auf den nächsten Block. · ", link("#/new-block", "Jetzt Block erzeugen →", ""));
+        })));
+  }
+  parts.push(el("h2", {}, "Alle Token in dieser Blockchain"),
+    all.tokens.length ? el("div", { class: "wrap" }, list) : el("p", {}, "Noch keine Token."));
+  view.replaceChildren(...parts);
+}
+
+async function addressPage(addr) {
+  const r = await api("address/" + addr);
+  view.replaceChildren(el("h1", {}, "Adresse"), el("p", { class: "mono" }, r.address),
+    r.balances.length
+      ? kv(r.balances.map((b) => [b.symbol, fmtNum(b.balance)]))
+      : el("p", {}, "Kein Guthaben (leer oder nie benutzt). Leere Adressen sind normal: Nach jeder Überweisung wandert der Rest auf eine neue Adresse."));
+}
+
 function newTxPage() {
   view.replaceChildren(
     el("h1", {}, "Neue Transaktion"),
@@ -532,6 +606,11 @@ async function txPage(id) {
     ]),
     el("h2", {}, "Payload"),
     r.notary_sha256 ? kv([["Notarisierter Fingerabdruck (SHA-256)", el("span", { class: "mono" }, r.notary_sha256)]]) :
+    r.token && t.type === "token_create" ? kv([["Neuer Token", r.token.symbol + " – " + r.token.name],
+      ["Gesamtmenge", fmtNum(r.token.supply)], ["An", link("#/address/" + r.token.to, r.token.to)]]) :
+    r.token ? kv([["Token", r.token.token], ["Menge", fmtNum(r.token.amount)],
+      ["Von", link("#/address/" + r.sender_address, r.sender_address)], ["An", link("#/address/" + r.token.to, r.token.to)],
+      ["Rest (Wechselgeld) an", r.token.change ? link("#/address/" + r.token.change, r.token.change) : "–"]]) :
     r.encrypted && APP
       ? form([{ name: "passphrase", type: "password", label: "Passphrase", required: true }], "Entschlüsseln",
           async (v) => el("pre", {}, (await post("decrypt", { id: t.id, passphrase: v.passphrase })).text))
@@ -547,6 +626,8 @@ async function route() {
     else if (parts[0] === "blocks" && parts[1]) await blocksPage(parts[1]);
     else if (parts[0] === "tx" && parts[1]) await txPage(parts[1]);
     else if (parts[0] === "files") await filesPage();
+    else if (parts[0] === "tokens") await tokensPage();
+    else if (parts[0] === "address" && parts[1]) await addressPage(parts[1]);
     else if (APP && parts[0] === "new-tx") newTxPage();
     else if (APP && parts[0] === "new-block") await newBlockPage();
     else if (APP && parts[0] === "settings") await settingsPage();
@@ -559,7 +640,8 @@ async function route() {
 document.getElementById("search").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const q = document.getElementById("q").value.trim().toLowerCase();
-  if (/^\d+$/.test(q)) location.hash = "#/block/" + q;
+  if (/^pc1[0-9a-f]{40}$/.test(q)) location.hash = "#/address/" + q;
+  else if (/^\d+$/.test(q)) location.hash = "#/block/" + q;
   else if (/^[0-9a-f]{64}$/.test(q)) {
     try { await api("tx/" + q); location.hash = "#/tx/" + q; } catch { location.hash = "#/block/" + q; }
   }

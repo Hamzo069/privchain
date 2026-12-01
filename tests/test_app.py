@@ -134,6 +134,29 @@ class AppApiTest(unittest.TestCase):
         self.assertTrue(self.req("GET", "/api/validate")[1]["ok"])
         self.assertTrue(tx["address"])
 
+    def test_token_flow(self):
+        self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})
+        pw = {"wallet_password": "walletpass1"}
+        st, r = self.req("POST", "/api/token/create", {"symbol": "PUNKT", "name": "Punkte", "supply": 500, **pw})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.req("POST", "/api/token/create", {"symbol": "x", "name": "y", "supply": 1, **pw})[0], 400)
+        self.assertEqual(self.req("POST", "/api/token/create", {"symbol": "ZWEI", "name": "y", "supply": "9", **pw})[0], 400)
+        self.req("POST", "/api/block", {"node_password": "nodepass1"})
+        to = self.req("POST", "/api/token/receive", pw)[1]["address"]
+        self.assertTrue(to.startswith("pc1"))
+        self.assertEqual(self.req("POST", "/api/token/send", {"symbol": "PUNKT", "to": to, "amount": 501, **pw})[0], 400)
+        st, s = self.req("POST", "/api/token/send", {"symbol": "PUNKT", "to": to, "amount": 120, **pw})
+        self.assertEqual((st, len(s["ids"])), (200, 1))
+        self.req("POST", "/api/block", {"node_password": "nodepass1"})
+        bal = self.req("POST", "/api/token/balances", pw)[1]["tokens"][0]
+        self.assertEqual((bal["symbol"], bal["confirmed"]), ("PUNKT", 500))  # sent to own address -> still 500
+        self.assertEqual(self.req("GET", f"/api/address/{to}")[1]["balances"], [{"symbol": "PUNKT", "balance": 120}])
+        self.assertEqual(self.req("GET", "/api/tokens")[1]["tokens"][0]["holders"], 2)
+        tx = self.req("GET", f"/api/tx/{s['ids'][0]}")[1]
+        self.assertEqual(tx["token"]["amount"], 120)
+        self.assertIn("change", tx["token"])
+        self.assertTrue(self.req("GET", "/api/validate")[1]["ok"])
+
     def test_write_protection(self):
         body = {"node_password": "nodepass1", "wallet_password": "walletpass1"}
         self.assertEqual(self.req("POST", "/api/init", body, token=None)[0], 403)

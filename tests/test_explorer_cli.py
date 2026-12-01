@@ -67,6 +67,14 @@ class CliExplorerTest(unittest.TestCase):
         f.write_text("wichtiges Dokument!")                     # changed file
         self.assertEqual(self.cli("verify", str(f)), 3)
 
+    def test_cli_tokens(self):
+        self.assertEqual(self.cli("token", "create", "CLI", "Kommandozeile", "42"), 0)
+        self.assertEqual(self.cli("token", "create", "CLI", "nochmal", "1"), 1)   # duplicate symbol
+        self.assertEqual(self.cli("block", "create"), 0)
+        self.assertEqual(self.cli("token", "balance"), 0)
+        self.assertEqual(self.cli("token", "receive"), 0)
+        self.assertEqual(self.cli("validate"), 0)
+
     def test_cli_rejects_reinit(self):
         self.assertEqual(self.cli("init"), 1)
 

@@ -168,6 +168,27 @@ def cmd_anchor_update(dd: DataDir, a):
         print(f"{h}  {state}  {store.path(h)}")
 
 
+def cmd_token(dd: DataDir, a):
+    from . import tokens
+    chain = open_chain(dd)
+    wallet = Wallet.load(dd.user_wallet, ask_password("Wallet password: ", ENV_WALLET_PW))
+    if a.sub == "create":
+        t = tokens.create_token(chain, wallet, a.symbol, a.name, a.supply)
+        print(f"token {a.symbol} ({a.supply}) created in tx {t['id']} – run `privchain block create`")
+    elif a.sub == "send":
+        ids = tokens.send(chain, wallet, a.symbol, a.to, a.amount)
+        print(f"{len(ids)} transfer(s) queued – run `privchain block create`")
+    elif a.sub == "receive":
+        print(tokens.receive_address(wallet))
+    else:
+        rows = tokens.balances(chain.store, wallet)
+        for r in rows:
+            extra = f"  (incl. pending: {r['pending']})" if r["pending"] != r["confirmed"] else ""
+            print(f"{r['symbol']:<9} {r['confirmed']:>16}  {r['name']}{extra}")
+        if not rows:
+            print("no tokens")
+
+
 def cmd_tx_show(dd: DataDir, a):
     found = open_chain(dd).store.get_tx(a.id)
     if not found:
@@ -335,6 +356,20 @@ def build_parser() -> argparse.ArgumentParser:
     an.set_defaults(fn=cmd_anchor)
     sub.add_parser("anchor-update", help="fetch finished Bitcoin proofs for anchored files (network!)") \
         .set_defaults(fn=cmd_anchor_update)
+
+    tk = sub.add_parser("token", help="own tokens (learning currency, no real value)").add_subparsers(dest="sub", required=True)
+    tc = tk.add_parser("create", help="create a token with a fixed supply")
+    tc.add_argument("symbol", help="2–8 characters A–Z/0–9, e.g. PUNKT")
+    tc.add_argument("name")
+    tc.add_argument("supply", type=int)
+    ts = tk.add_parser("send", help="send tokens to an address")
+    ts.add_argument("symbol")
+    ts.add_argument("to")
+    ts.add_argument("amount", type=int)
+    tr = tk.add_parser("receive", help="print a fresh receiving address")
+    tb = tk.add_parser("balance", help="show own balances")
+    for sp in (tc, ts, tr, tb):
+        sp.set_defaults(fn=cmd_token)
 
     bl = sub.add_parser("block", help="blocks").add_subparsers(dest="sub", required=True)
     bl.add_parser("create", help="produce a block from pending transactions").set_defaults(fn=cmd_block_create)
