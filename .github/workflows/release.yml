@@ -53,9 +53,12 @@ jobs:
       - run: python -m unittest discover -s tests -t .
       - name: Build exe
         run: pyinstaller --noconfirm --windowed --name PrivChain --icon packaging/assets/privchain.ico --collect-data privchain packaging/launcher.py
-      - name: Smoke test (static files bundled)
-        shell: bash
-        run: test -f dist/PrivChain/_internal/privchain/static/app.js
+      - name: Smoke test (static files + all modules bundled)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist\PrivChain\_internal\privchain\static\app.js)) { exit 1 }
+          $p = Start-Process -FilePath dist\PrivChain\PrivChain.exe -ArgumentList "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "frozen selftest failed: $($p.ExitCode)"; exit 1 }
       - name: Build installer
         shell: pwsh
         run: |

@@ -18,7 +18,7 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, node, updater
+from . import __version__, anchor, node, updater
 from . import tx as txm
 from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
@@ -33,7 +33,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BODY = 64 * 1024
 USER_ERRORS = (ValidationError, WalletError, CryptoError, StorageError, txm.TxError,
-               updater.UpdateError, FileExistsError)
+               updater.UpdateError, anchor.AnchorError, FileExistsError)
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -60,6 +60,16 @@ def notary_record(s, t: dict, height) -> dict:
     return {"tx_id": t["id"], "status": "confirmed" if height is not None else "pending", "block_height": height,
             "block_timestamp": s.get_block(height)["header"]["timestamp"] if height is not None else None,
             "tx_timestamp": t["timestamp"], "signature_valid": txm.signature_valid(t)}
+
+
+def anchor_info(dd: DataDir, file_sha256: str) -> dict | None:
+    data = anchor.AnchorStore(dd.ots).get(file_sha256)
+    if data is None:
+        return None
+    try:
+        return anchor.info(data)
+    except anchor.AnchorError:
+        return {"file_sha256": file_sha256, "error": "proof file damaged"}
 
 
 class Api:
@@ -113,7 +123,10 @@ class Api:
             m = re.fullmatch(r"/api/notary/([0-9a-f]{64})", path)
             if m:
                 return 200, {"sha256": m.group(1), "chain_valid": chain.validate_chain(self.dd.config().get("genesis_hash"))["ok"],
-                             "records": [notary_record(s, t, h) for t, h in s.find_digest(m.group(1))]}
+                             "records": [notary_record(s, t, h) for t, h in s.find_digest(m.group(1))],
+                             "anchor": anchor_info(self.dd, m.group(1))}
+            if path == "/api/anchors":
+                return 200, {"anchors": [anchor_info(self.dd, h) for h in anchor.AnchorStore(self.dd.ots).all()]}
             m = re.fullmatch(r"/api/tx/([0-9a-f]{64})", path)
             if m:
                 found = s.get_tx(m.group(1))
@@ -126,15 +139,21 @@ class Api:
 class WriteApi:
     """Mutating actions for the desktop app. All calls are serialized by one lock."""
 
-    def __init__(self, data_dir: DataDir, backup_root: Path, on_install=None):
+    def __init__(self, data_dir: DataDir, backup_root: Path, on_install=None, export_dir: Path | None = None,
+                 open_folder=None):
         self.dd, self.backup_root, self.on_install = data_dir, Path(backup_root), on_install
+        self.export_dir = Path(export_dir) if export_dir else self.backup_root.parent / "Nachweise"
+        self.open_folder = open_folder
+        self.anchors = anchor.AnchorStore(data_dir.ots)
         self.lock = threading.Lock()
         self._pending_update = None
 
     def handle(self, path: str, body: dict):
         with self.lock:
             fn = {"/api/init": self.init, "/api/tx": self.add_tx, "/api/block": self.block,
-                  "/api/decrypt": self.decrypt, "/api/notarize": self.notarize, "/api/backup": self.backup,
+                  "/api/decrypt": self.decrypt, "/api/notarize": self.notarize,
+                  "/api/anchor": self.anchor, "/api/anchor/refresh": self.anchor_refresh,
+                  "/api/anchor/export": self.anchor_export, "/api/anchor/open-folder": self.anchor_open, "/api/backup": self.backup,
                   "/api/settings": self.settings, "/api/update/check": self.update_check,
                   "/api/update/install": self.update_install}.get(path)
             if fn is None:
@@ -184,6 +203,50 @@ class WriteApi:
         finally:
             s.close()
         return {"id": t["id"]}
+
+    def anchor(self, b):
+        h = _str(b, "sha256")
+        self.anchors.path(h)  # validates the hash before any network access
+        if self.anchors.get(h) is not None:
+            raise anchor.AnchorError("already anchored – refresh the proof instead")
+        data, accepted = anchor.stamp(h)
+        self.anchors.put(h, data)
+        return {**anchor.info(data), "calendars_accepted": len(accepted)}
+
+    def anchor_refresh(self, b):
+        """Refresh one proof (sha256 given) or all pending ones."""
+        hashes = [_str(b, "sha256")] if b.get("sha256") else self.anchors.all()
+        result = []
+        for h in hashes:
+            data = self.anchors.get(h)
+            if data is None:
+                raise anchor.AnchorError("no proof for this file")
+            if not anchor.info(data)["complete"]:
+                data, changed = anchor.upgrade(data)
+                if changed:
+                    self.anchors.put(h, data)
+            result.append(anchor.info(data))
+        return {"anchors": result}
+
+    def anchor_export(self, b):
+        h = _str(b, "sha256")
+        data = self.anchors.get(h)
+        if data is None:
+            raise anchor.AnchorError("no proof for this file")
+        self.export_dir.mkdir(parents=True, exist_ok=True)
+        name = (b.get("name") or "").strip()
+        # name of the original file only for the user's own folder; never sent anywhere
+        stem = "".join(c for c in name if c.isalnum() or c in " ._-()")[:120] or h[:16]
+        dest = self.export_dir / f"{stem}.ots"
+        dest.write_bytes(data)
+        return {"path": str(dest), "folder": str(self.export_dir)}
+
+    def anchor_open(self, b):
+        if self.open_folder is None:
+            raise anchor.AnchorError("opening folders is only available in the desktop app")
+        self.export_dir.mkdir(parents=True, exist_ok=True)
+        self.open_folder(self.export_dir)  # fixed folder only – never a path from the request
+        return {"folder": str(self.export_dir)}
 
     def block(self, b):
         authority = Wallet.load(self.dd.node_key, _str(b, "node_password")).first_key()

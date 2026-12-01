@@ -16,6 +16,7 @@ from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
 from . import node
 from .node import DataDir
+from .anchor import AnchorError
 from .storage import SQLiteStorage, StorageError, replace_database
 from .wallet import Wallet, WalletError
 
@@ -132,6 +133,35 @@ def cmd_verify(dd: DataDir, a):
             print(f"  notarized in block {height} at {fmt_time(ts)}  tx {t['id']}")
     print(f"chain integrity: {'valid' if valid else 'INVALID – result not trustworthy'}")
     return 0 if valid else 2
+
+
+def cmd_anchor(dd: DataDir, a):
+    from . import anchor
+    store = anchor.AnchorStore(dd.ots)
+    digest = file_sha256(a.file)
+    if store.get(digest) is not None:
+        raise CliError("already anchored – run `privchain anchor-update`")
+    print("Sending a blinded hash (not the file, not its hash) to the OpenTimestamps calendars …")
+    data, ok = anchor.stamp(digest)
+    store.put(digest, data)
+    print(f"accepted by {len(ok)} calendar(s); proof: {store.path(digest)}")
+    print("Bitcoin confirmation usually takes 1–12 hours – then run `privchain anchor-update`.")
+
+
+def cmd_anchor_update(dd: DataDir, a):
+    from . import anchor
+    store = anchor.AnchorStore(dd.ots)
+    if not store.all():
+        print("no anchored files")
+    for h in store.all():
+        data = store.get(h)
+        if not anchor.info(data)["complete"]:
+            data, changed = anchor.upgrade(data)
+            if changed:
+                store.put(h, data)
+        i = anchor.info(data)
+        state = f"in Bitcoin block {', '.join(map(str, i['bitcoin_heights']))}" if i["complete"] else "pending"
+        print(f"{h}  {state}  {store.path(h)}")
 
 
 def cmd_tx_show(dd: DataDir, a):
@@ -296,6 +326,12 @@ def build_parser() -> argparse.ArgumentParser:
     ve.add_argument("file")
     ve.set_defaults(fn=cmd_verify)
 
+    an = sub.add_parser("anchor", help="anchor a file's hash in Bitcoin via OpenTimestamps (network!)")
+    an.add_argument("file")
+    an.set_defaults(fn=cmd_anchor)
+    sub.add_parser("anchor-update", help="fetch finished Bitcoin proofs for anchored files (network!)") \
+        .set_defaults(fn=cmd_anchor_update)
+
     bl = sub.add_parser("block", help="blocks").add_subparsers(dest="sub", required=True)
     bl.add_parser("create", help="produce a block from pending transactions").set_defaults(fn=cmd_block_create)
     bs = bl.add_parser("show", help="show a block by height or hash")
@@ -328,7 +364,7 @@ def main(argv=None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.fn(DataDir(a.data_dir), a) or 0
-    except (CliError, ValidationError, WalletError, StorageError, CryptoError, txm.TxError) as e:
+    except (CliError, ValidationError, WalletError, StorageError, CryptoError, txm.TxError, AnchorError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

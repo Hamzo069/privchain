@@ -1,4 +1,4 @@
-# PrivChain 1.2
+# PrivChain 1.3
 
 Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft vollständig lokal,
 ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
@@ -13,6 +13,7 @@ ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
 - SQLite-Speicher mit Migrationen, Backup, validiertem Restore und Integritätsprüfung
 - lokaler, nur lesender Web-Explorer (Dashboard, Block- und Transaktionsansicht)
 - **Datei-Notarisierung:** Fingerabdruck (SHA-256) einer Datei speichern und später prüfen, ob sie unverändert ist
+- **Bitcoin-Verankerung (OpenTimestamps, optional):** macht den Zeitpunkt auch gegenüber Dritten nachweisbar
 
 **Noch nicht implementiert** (bewusst, siehe [Roadmap](#roadmap)): P2P-Netzwerk, schreibende REST-API,
 Token/Kontostände, Smart Contracts, Plugin-Loader, Zero-Knowledge-Proofs.
@@ -100,6 +101,8 @@ Statt `privchain` geht immer auch `python -m privchain`.
 | `privchain tx add --text "…" --from-address pc1…` | bewusst eine bestehende Adresse wiederverwenden |
 | `privchain tx show <id> [--decrypt]` | Transaktion anzeigen, ggf. entschlüsseln |
 | `privchain notarize <datei>` | SHA-256 einer Datei als Transaktion speichern (nur der Hash, kein Name) |
+| `privchain anchor <datei>` | Fingerabdruck über OpenTimestamps in Bitcoin verankern (**Netzwerk**, nur auf Befehl) |
+| `privchain anchor-update` | fertige Bitcoin-Nachweise abholen (**Netzwerk**). Nachweise liegen in `privchain-data/ots/`. |
 | `privchain verify <datei>` | prüfen, ob/wann die Datei notarisiert wurde und unverändert ist (Exit 0 = ja, 3 = nein) |
 | `privchain block create` | wartende Transaktionen in einen neuen Block aufnehmen |
 | `privchain block show <höhe\|hash>` | Block als JSON |
@@ -161,16 +164,23 @@ der die Datenbank hat.
 python -m unittest discover -s tests -t . -v
 ```
 
-49 Tests decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
+56 Tests (plus ein Test gegen die echten OpenTimestamps-Server, der nur in GitHub Actions läuft) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
 Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockkette,
 sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Kette, Backup/Restore,
 Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
 die Schreib-API der App (Token, CSRF, falsche Passwörter) und den Updater (Signatur, Downgrade, manipulierte Datei).
 
 Notarisierung: in der App unter **Dateien** eine Datei wählen oder hineinziehen. Der Fingerabdruck wird im
-App-Fenster berechnet, die Datei verlässt den PC nicht. **Grenze:** Mit nur einem eigenen Node beweist das dir selbst,
-dass die Datei unverändert ist. Gegenüber Dritten ist der Zeitpunkt erst mit mehreren Nodes oder einer externen
-Verankerung belastbar, denn wer allein eine Kette betreibt, könnte eine neue Kette mit zurückdatierten Zeiten bauen.
+App-Fenster berechnet, die Datei verlässt den PC nicht. Die Notarisierung in der eigenen Kette beweist dir selbst,
+dass die Datei unverändert ist. Gegenüber Dritten nicht, denn wer allein eine Kette betreibt, könnte eine neue Kette
+mit zurückdatierten Zeiten bauen.
+
+**Bitcoin-Verankerung:** Nach Klick auf „Mit Bitcoin verankern“ wird ein mit Zufallszahl verschleierter Wert an drei
+öffentliche OpenTimestamps-Kalender geschickt (nicht die Datei, nicht ihr Fingerabdruck). Nach meist 1–12 Stunden
+liefert „Nachweis aktualisieren“ die Bitcoin-Bestätigung. „Nachweis-Datei speichern“ legt eine `.ots`-Datei unter
+`Dokumente\PrivChain Nachweise` ab. Mit ihr und dem Original kann **jeder** den Zeitpunkt unabhängig prüfen,
+z. B. auf opentimestamps.org. PrivChain prüft die Bitcoin-Blockheader nicht selbst, die unabhängige Prüfung
+erfolgt mit der `.ots`-Datei.
 
 Erweitern:
 - **Neuer Transaktionstyp:** in `tx.py` eine Funktion mit `@register_type("name")` anlegen, die den Payload validiert.

@@ -15,3 +15,6 @@ jobs:
           python-version: "3.12"
       - run: pip install -e .
       - run: python -m unittest discover -s tests -t . -v
+        env:
+          # real OpenTimestamps calendars (only from CI, never from users' machines)
+          PRIVCHAIN_NETWORK_TESTS: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}

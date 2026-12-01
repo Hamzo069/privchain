@@ -25,6 +25,19 @@ def app_home() -> Path:
     return Path.home() / ".local" / "share" / "privchain"
 
 
+def export_dir() -> Path:
+    """User-visible folder for proof files (.ots), e.g. Documents\\PrivChain Nachweise."""
+    docs = Path.home() / "Documents"
+    return (docs if docs.exists() else Path.home()) / "PrivChain Nachweise"
+
+
+def open_folder(path: Path) -> None:
+    if sys.platform == "win32":
+        os.startfile(path)  # noqa: S606 – fixed app folder, not user input
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
 def run_installer_and_exit(path: Path) -> None:
     """Start the verified installer detached, then quit so it can replace our files."""
     if sys.platform != "win32":
@@ -42,7 +55,8 @@ def main() -> int:
     if dd.initialized:
         SQLiteStorage(dd.db).close()  # opening read-write applies pending schema migrations after an update
     token = secrets.token_urlsafe(32)
-    write = WriteApi(dd, home / "backups", on_install=run_installer_and_exit)
+    write = WriteApi(dd, home / "backups", on_install=run_installer_and_exit, export_dir=export_dir(),
+                     open_folder=open_folder)
     srv = make_server(dd, port=0, write=write, token=token)  # port 0: free random port
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_address[1]}/?app={token}"

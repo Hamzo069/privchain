@@ -17,6 +17,7 @@ class DataDir:
         self.node_key = self.root / NODE_KEY_FILE
         self.user_wallet = self.root / USER_WALLET_FILE
         self.config_path = self.root / CONFIG_FILE
+        self.ots = self.root / "ots"  # OpenTimestamps proofs, one per file hash
 
     @property
     def initialized(self) -> bool:
@@ -67,6 +68,8 @@ def backup(dd: DataDir, dest: Path, store) -> Path:
     for f in (dd.node_key, dd.user_wallet, dd.config_path):
         if f.exists():
             shutil.copy2(f, dest / f.name)
+    if dd.ots.exists():
+        shutil.copytree(dd.ots, dest / dd.ots.name)
     return dest
 
 

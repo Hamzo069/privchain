@@ -188,7 +188,7 @@ async function sha256File(file) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function filesPage() {
+async function filesPage() {
   const input = el("input", { type: "file", id: "file" });
   const drop = el("label", { class: "drop", for: "file" },
     el("strong", {}, "Datei auswählen oder hierher ziehen"),
@@ -212,13 +212,92 @@ function filesPage() {
     el("p", {}, "Speichert den Fingerabdruck einer Datei in der Blockchain. Später kannst du prüfen, ob eine Datei seitdem unverändert ist. " +
       "Schon ein geändertes Zeichen ergibt einen völlig anderen Fingerabdruck."),
     drop, out,
+    await anchorsOverview(),
     el("h2", {}, "Gut zu wissen"),
     el("ul", { class: "notes" },
       el("li", {}, "Gespeichert wird nur der Fingerabdruck – kein Dateiname, keine Größe, kein Inhalt."),
       el("li", {}, "Wer dieselbe Datei besitzt und Zugriff auf deine Blockchain hat, kann sehen, dass und wann du sie notarisiert hast."),
-      el("li", {}, "Beweiskraft: Solange nur dein eigener Node existiert, belegt das dir selbst die Unverändertheit. " +
-        "Gegenüber Dritten ist der Zeitpunkt erst mit mehreren Nodes oder einer externen Verankerung belastbar.")),
+      el("li", {}, "Beweiskraft: Die Notarisierung in deiner eigenen Blockchain belegt dir selbst die Unverändertheit. " +
+        "Gegenüber Dritten wird der Zeitpunkt erst durch die Bitcoin-Verankerung belastbar."),
+      el("li", {}, "Bitcoin-Verankerung sendet nur einen verschleierten Wert, nie die Datei. Nachweise liegen lokal und werden im Backup gesichert.")),
   );
+}
+
+// --- Bitcoin anchoring (OpenTimestamps) ---------------------------------------------------
+function anchorStatus(a) {
+  if (!a) return null;
+  if (a.error) return msg(false, "Nachweis-Datei beschädigt.");
+  return a.complete
+    ? msg(true, "✓ In der Bitcoin-Blockchain verankert (Block " + a.bitcoin_heights.join(", ") + ").")
+    : el("div", { class: "msg" }, "⏳ Wartet auf die Bitcoin-Bestätigung (meist 1–12 Stunden). " +
+        "Danach auf „Nachweis aktualisieren“ klicken.");
+}
+
+function anchorSection(file, hash, a, note) {
+  const box = el("div", { class: "anchor" }, el("h2", {}, "Bitcoin-Verankerung (OpenTimestamps)"));
+  const out = el("div");
+  const button = (label, primary, fn) => {
+    const b = el("button", primary ? { class: "primary" } : {}, label);
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await fn(); } catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
+      finally { b.disabled = false; }
+    });
+    return b;
+  };
+  const rerender = (info, note) => box.replaceWith(anchorSection(file, hash, info, note));
+  if (!a) {
+    box.append(
+      el("p", {}, "Macht den Zeitpunkt auch gegenüber anderen nachweisbar. Dafür wird ein mit einer Zufallszahl " +
+        "verschleierter Wert an drei öffentliche OpenTimestamps-Server geschickt – nicht die Datei und nicht ihr Fingerabdruck. " +
+        "Die Server sehen deine IP-Adresse."),
+      el("div", { class: "actions" }, button("Mit Bitcoin verankern", true, async () => {
+        out.replaceChildren(el("div", { class: "msg" }, "Sende an die Zeitstempel-Server …"));
+        const r = await post("anchor", { sha256: hash });
+        rerender(r);
+      })), out);
+    return box;
+  }
+  box.append(anchorStatus(a));
+  if (!a.complete) {
+    box.append(el("div", { class: "actions" }, button("Nachweis aktualisieren", true, async () => {
+      const r = await post("anchor/refresh", { sha256: hash });
+      rerender(r.anchors[0], r.anchors[0].complete ? "" : "Noch nicht bestätigt – bitte später erneut versuchen.");
+    })), out);
+    if (note) box.append(el("p", { class: "hint" }, note));
+    return box;
+  }
+  box.append(
+    el("p", {}, "Die Nachweis-Datei (.ots) und die Originaldatei genügen, damit jeder den Zeitpunkt unabhängig prüfen kann – " +
+      "z. B. auf opentimestamps.org (beide Dateien hineinziehen), ohne dir oder PrivChain vertrauen zu müssen."),
+    el("div", { class: "actions" },
+      button("Nachweis-Datei speichern", true, async () => {
+        const r = await post("anchor/export", { sha256: hash, name: file ? file.name : "" });
+        out.replaceChildren(msg(true, "Gespeichert: " + r.path),
+          el("div", { class: "actions" }, button("Ordner öffnen", false, () => post("anchor/open-folder"))));
+      })), out);
+  return box;
+}
+
+async function anchorsOverview() {
+  const res = await api("anchors");
+  if (!res.anchors.length) return "";
+  const t = el("table", {}, el("tr", {}, el("th", {}, "Fingerabdruck"), el("th", {}, "Status")));
+  for (const a of res.anchors) {
+    t.append(el("tr", {}, el("td", { class: "mono" }, short(a.file_sha256)),
+      el("td", {}, a.error ? "beschädigt" : a.complete ? "✓ Bitcoin-Block " + a.bitcoin_heights.join(", ") : "⏳ wartet auf Bestätigung")));
+  }
+  const box = el("div", {}, el("h2", {}, "Meine Verankerungen"), el("div", { class: "wrap" }, t));
+  if (APP && res.anchors.some((a) => !a.complete && !a.error)) {
+    const b = el("button", {}, "Alle aktualisieren"), out = el("div");
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await post("anchor/refresh"); box.replaceWith(await anchorsOverview()); }
+      catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); b.disabled = false; }
+    });
+    box.append(el("div", { class: "actions" }, b), out);
+  }
+  return box;
 }
 
 function notaryResult(file, hash, res) {
@@ -238,6 +317,8 @@ function notaryResult(file, hash, res) {
     }
     box.append(el("div", { class: "wrap" }, t));
     if (!first && APP) box.append(el("p", {}, link("#/new-block", "Jetzt Block erzeugen →", "")));
+    if (APP) box.append(anchorSection(file, hash, res.anchor));
+    else if (res.anchor) box.append(anchorStatus(res.anchor));
     return box;
   }
   box.append(msg(false, "Diese Datei ist (in dieser Form) nicht notarisiert."));
@@ -249,7 +330,8 @@ function notaryResult(file, hash, res) {
         return el("span", {}, "Notarisierung ", link("#/tx/" + r.id, short(r.id)), " wartet auf den nächsten Block · ",
           link("#/new-block", "Jetzt Block erzeugen →", ""));
       }));
-  }
+    box.append(anchorSection(file, hash, res.anchor));
+  } else if (res.anchor) box.append(anchorStatus(res.anchor));
   return box;
 }
 
@@ -396,7 +478,7 @@ async function route() {
     if (parts[0] === "block" && parts[1]) await blockPage(parts[1]);
     else if (parts[0] === "blocks" && parts[1]) await blocksPage(parts[1]);
     else if (parts[0] === "tx" && parts[1]) await txPage(parts[1]);
-    else if (parts[0] === "files") filesPage();
+    else if (parts[0] === "files") await filesPage();
     else if (APP && parts[0] === "new-tx") newTxPage();
     else if (APP && parts[0] === "new-block") await newBlockPage();
     else if (APP && parts[0] === "settings") await settingsPage();

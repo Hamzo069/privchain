@@ -64,6 +64,7 @@
 | Paket | Zweck | Begründung |
 |---|---|---|
 | `cryptography` ≥ 44 | Ed25519, AES-GCM, Argon2id | Python Cryptographic Authority, OpenSSL-Backend, aktiv gepflegt, regelmäßig geprüft |
+| `opentimestamps` ≥ 0.4.5 | Bitcoin-Verankerung (Referenzbibliothek des OTS-Protokolls, LGPL-3.0) | bringt `python-bitcoinlib` (nur Datenstrukturen, kein Wallet) und `pycryptodomex` (RIPEMD-160/Keccak für OTS-Operationen) mit. Netzwerkzugriff nur auf Nutzeraktion, nur zu fest eingebauten Kalendern. |
 | `pywebview` (nur Desktop-App) | natives Fenster über Microsoft WebView2 | verbreitet, BSD-Lizenz. Lädt keine externen Inhalte, die App zeigt nur die lokale Seite. |
 | `pyinstaller`, Inno Setup (nur Build) | .exe und Installer | laufen nur in GitHub Actions, nicht auf deinem PC |
 | Standardbibliothek | sqlite3, http.server, json, hashlib, secrets, argparse | keine Fremdabhängigkeit |
@@ -80,6 +81,8 @@ Empfehlung: `cryptography` regelmäßig aktualisieren (`pip install -U cryptogra
 |---|---|---|
 | Unit | Signaturen, Verschlüsselung, falsche Passwörter, KDF-Limits, Key-Redaction | `tests/test_crypto_wallet.py` |
 | Unit | Serialisierung, Merkle-Eigenschaften, Tx-Validierung und -Manipulation | `tests/test_chain.py` |
+| Verankerung | Stempeln/Aktualisieren, Kalender sehen nie den Datei-Hash, Teil- und Totalausfall, keine fremden URLs, Speicherung, Export ohne Path Traversal, Backup | `tests/test_anchor.py`, `tests/test_app.py` |
+| Netzwerk (nur CI) | echtes Stempeln bei den OpenTimestamps-Kalendern | `tests/test_anchor.py` (`PRIVCHAIN_NETWORK_TESTS=1`) |
 | Notarisierung | Typvalidierung (keine Dateinamen), ausstehend/bestätigt, mehrfach, manipulierter Index, Migration v1→v2, CLI notarize/verify inkl. geänderter Datei, API | `tests/test_chain.py`, `tests/test_app.py`, `tests/test_explorer_cli.py` |
 | Integration | Kettenaufbau, Duplikate, fremde Authority, 6 Manipulationsarten, neu signierte Fälschung, ausgetauschte Kette, Zeitstempel, Backup, Read-only, Migrationen | `tests/test_chain.py` |
 | App/Updater | Schreib-API (Ablauf, falsche Passwörter, Token, CSRF, Host), Signaturprüfung, Downgrade, manipulierte Datei, keine Verbindung ohne Schlüssel | `tests/test_app.py` |

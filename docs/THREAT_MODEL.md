@@ -32,8 +32,13 @@ Die Software baut **keine einzige ausgehende Verbindung** auf.
 - Gespeichert wird nur SHA-256 der Datei. Ohne die Datei lässt sich der Inhalt nicht ermitteln.
   **Wer dieselbe Datei hat**, kann aber prüfen, ob und wann sie notarisiert wurde.
 - Der Hash wird im App-Fenster (WebCrypto) bzw. lokal in der CLI berechnet. Die Datei wird nie übertragen.
-- **Beweiskraft:** Mit nur einem Node sind die Zeitstempel selbst ausgestellt. Gegen Rückdatierung durch den Betreiber
-  selbst helfen erst mehrere unabhängige Nodes oder eine externe Verankerung, z. B. OpenTimestamps in Bitcoin (Opt-in, später).
+- **Beweiskraft:** Mit nur einem Node sind die Zeitstempel selbst ausgestellt. Gegen Rückdatierung hilft die
+  optionale **Bitcoin-Verankerung über OpenTimestamps** (ab 1.3).
+- **OpenTimestamps:** nur auf ausdrücklichen Klick bzw. Befehl. Gesendet wird `SHA-256(datei_hash ‖ 128-Bit-Zufall)`,
+  wie beim Referenz-Client. Die Kalender können also nicht prüfen, ob eine bekannte Datei verankert wurde, und zwei
+  Verankerungen sind nicht verknüpfbar. Sie sehen die IP-Adresse. Beim Aktualisieren werden nur die drei fest
+  eingebauten Kalender kontaktiert, nie URLs aus einer Nachweis-Datei (kein SSRF, kein Tracking über präparierte Nachweise).
+  Grenze: Die App prüft die Bitcoin-Blockheader nicht selbst, das leistet die unabhängige Prüfung der `.ots`-Datei.
 
 ## Was an Anonymität erreichbar ist und was nicht
 

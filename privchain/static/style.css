@@ -77,3 +77,5 @@ button:disabled { opacity: .6; cursor: wait; }
 .result { display: grid; gap: 12px; }
 .notes { color: var(--muted); padding-left: 20px; }
 .notes li { margin: 4px 0; }
+.anchor { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.anchor h2 { margin-top: 8px; }

@@ -84,6 +84,31 @@ class AppApiTest(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/notarize", {"sha256": "XYZ", "wallet_password": "walletpass1"})[0], 400)
         self.assertEqual(self.req("GET", "/api/notary/abc")[0], 404)
 
+    def test_anchor_flow(self):
+        import hashlib
+        from privchain import anchor
+        from tests.test_anchor import FakeCalendar, fake_calendars
+        h = hashlib.sha256(b"vertrag").hexdigest()
+        self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})
+        self.assertIsNone(self.req("GET", f"/api/notary/{h}")[1]["anchor"])
+        with fake_calendars():
+            st, r = self.req("POST", "/api/anchor", {"sha256": h})
+            self.assertEqual((st, r["complete"], r["calendars_accepted"]), (200, False, 3))
+            self.assertEqual(self.req("POST", "/api/anchor", {"sha256": h})[0], 400)       # already anchored
+            self.assertFalse(self.req("POST", "/api/anchor/refresh", {"sha256": h})[1]["anchors"][0]["complete"])
+            FakeCalendar.ready = True
+            self.assertTrue(self.req("POST", "/api/anchor/refresh")[1]["anchors"][0]["complete"])
+        self.assertEqual(self.req("GET", f"/api/notary/{h}")[1]["anchor"]["bitcoin_heights"], [870123])
+        self.assertEqual(len(self.req("GET", "/api/anchors")[1]["anchors"]), 1)
+        st, ex = self.req("POST", "/api/anchor/export", {"sha256": h, "name": "../Vertrag 2026.pdf"})
+        self.assertEqual(st, 200, ex)
+        self.assertEqual(Path(ex["path"]).parent, Path(ex["folder"]))                     # no path traversal
+        self.assertEqual(anchor.info(Path(ex["path"]).read_bytes())["file_sha256"], h)
+        st, bk = self.req("POST", "/api/backup")
+        self.assertTrue((Path(bk["path"]) / "ots" / f"{h}.ots").exists())                   # proofs are backed up
+        self.assertEqual(self.req("POST", "/api/anchor/open-folder")[0], 400)               # no folder opener in tests
+        self.assertEqual(self.req("POST", "/api/anchor", {"sha256": "nothex"})[0], 400)
+
     def test_write_protection(self):
         body = {"node_password": "nodepass1", "wallet_password": "walletpass1"}
         self.assertEqual(self.req("POST", "/api/init", body, token=None)[0], 403)
