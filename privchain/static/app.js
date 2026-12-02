@@ -12,6 +12,7 @@ const TOKEN = sessionStorage.getItem("token");
 const APP = Boolean(TOKEN);
 if (!APP) document.querySelectorAll("#appnav .w").forEach((a) => (a.hidden = true));
 if (APP) {
+  document.querySelector('#appnav a[href="#/tokens"]').lastChild.textContent = "Wallet";
   document.getElementById("brand-sub").hidden = true;
   document.getElementById("foot").textContent = "Lokal · Daten bleiben auf diesem PC · Updates nur mit Zustimmung";
 }
@@ -91,8 +92,13 @@ let hintId = 0;
 function focusTitle() { const h1 = view.querySelector("h1"); if (h1) { h1.tabIndex = -1; h1.focus(); } }
 
 // Builds a form; onSubmit(values) returns a Node or string shown as success, exceptions are shown as errors.
+// Fields with dev: "wallet" | "node" are left out while dev mode holds that password; otherwise the
+// "remember" checkbox is added (unless quiet) and, when ticked, dev mode is enabled before the action runs.
 function form(fields, submitLabel, onSubmit, btnClass = "primary") {
   const f = el("form", { class: "panel" }), out = el("div", { class: "out", "aria-live": "polite" });
+  fields = fields.filter((x) => !(x.dev && dev[x.dev]));
+  const remember = APP && fields.some((x) => x.dev && !x.quiet);
+  if (remember) fields.push(DEV_CHECK);
   for (const x of fields) {
     if (x.type === "check") {
       const input = el("input", { type: "checkbox", name: x.name });
@@ -123,7 +129,10 @@ function form(fields, submitLabel, onSubmit, btnClass = "primary") {
     for (const i of f.querySelectorAll("input, textarea")) v[i.name] = i.type === "checkbox" ? i.checked : i.value;
     f.querySelectorAll("[aria-invalid]").forEach((i) => i.removeAttribute("aria-invalid"));
     btn.disabled = true; btn.setAttribute("aria-busy", "true"); out.replaceChildren();
-    try { out.replaceChildren(msg(true, await onSubmit(v, f))); }
+    try {
+      if (remember && v.dev_remember) { await enableDev(v); f.querySelector("[name=dev_remember]").checked = false; }
+      out.replaceChildren(msg(true, await onSubmit(v, f)));
+    }
     catch (e) {
       out.replaceChildren(msg(false, "Fehler: " + e.message));
       const bad = e.field && f.querySelector('[name="' + e.field + '"]'); // client check names the field to fix
@@ -134,6 +143,62 @@ function form(fields, submitLabel, onSubmit, btnClass = "primary") {
   return f;
 }
 const fieldError = (text, field) => Object.assign(new Error(text), { field });
+
+// --- Developer mode: the server (not the browser) remembers passwords until "Sperren" or app exit ----------
+let dev = { dev_mode: false, wallet: false, node: false }; // booleans only – never a password
+const DEV_LABEL = "Entwicklermodus: Passwörter für diese Sitzung merken";
+const DEV_CHECK = { name: "dev_remember", type: "check", label: DEV_LABEL,
+  onChange: (on, f) => on && confirmDev(f.querySelector("[name=dev_remember]")) };
+const devLive = document.getElementById("dev-live"), devDialog = document.getElementById("dev-warn");
+function setDev(s) {
+  const was = dev.dev_mode;
+  dev = { dev_mode: !!s.dev_mode, wallet: !!s.wallet, node: !!s.node };
+  document.querySelectorAll(".devmode").forEach((d) => (d.hidden = !dev.dev_mode));
+  if (was !== dev.dev_mode) devLive.textContent = dev.dev_mode
+    ? "Entwicklermodus aktiv: Passwörter werden bis zum Sperren gemerkt."
+    : "Entwicklermodus gesperrt: Passwörter werden wieder abgefragt.";
+}
+const refreshDev = () => post("dev/status").then(setDev).catch(() => {});
+// Warn once per app run (sessionStorage holds only this flag); cancelling unticks the box.
+function confirmDev(box) {
+  if (sessionStorage.getItem("devWarned")) return;
+  devDialog.returnValue = "";
+  devDialog.addEventListener("close", () => {
+    if (devDialog.returnValue === "ok") sessionStorage.setItem("devWarned", "1");
+    else box.checked = false;
+    box.focus();
+  }, { once: true });
+  devDialog.showModal();
+}
+async function enableDev(v) {
+  const body = {};
+  for (const k of ["wallet_password", "node_password"]) if (v[k]) body[k] = v[k];
+  if (!Object.keys(body).length) throw fieldError("Bitte mindestens ein Passwort eingeben.", "wallet_password");
+  setDev(await post("dev/enable", body));
+}
+document.querySelectorAll(".dev-lock").forEach((b) => b.addEventListener("click", async () => {
+  try { setDev(await post("dev/lock")); } catch (e) { devLive.textContent = "Fehler: " + e.message; return; }
+  await route(); focusTitle(); // forms show their password fields again
+}));
+const ICONS = { copy: "M9 9h11v11H9zM5 15H4V4h11v1", send: "M7 17L17 7M9 7h8v8", receive: "M17 7L7 17M15 17H7V9" };
+function icon(d) { // inline SVG (stroke icon); SVG needs the namespaced constructor, so it cannot go through el()
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true", focusable: "false", class: "ico" }))
+    svg.setAttribute(k, v);
+  path.setAttribute("d", d); svg.append(path);
+  return svg;
+}
+// Copy button for addresses/hashes; falls back to selecting the text when the clipboard is blocked.
+function copyButton(text, target) {
+  const state = el("span", { class: "copy-state", role: "status" });
+  const b = el("button", { type: "button", class: "copy" }, icon(ICONS.copy), "Kopieren");
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); state.textContent = "Kopiert"; }
+    catch { getSelection().selectAllChildren(target); state.textContent = "Markiert – mit Strg+C kopieren"; }
+    setTimeout(() => (state.textContent = ""), 3000);
+  });
+  return el("span", { class: "copy-wrap" }, b, state);
+}
 const clearPasswords = (f) => f.querySelectorAll("input[type=password]").forEach((i) => (i.value = ""));
 
 function setupPage() {
@@ -206,8 +271,8 @@ function wordsSettings(st, creator) {
   if (st.recovery_words) {
     box.append(el("p", {}, "Neue Transaktionsschlüssel werden aus deinen 24 Wörtern abgeleitet und lassen sich damit wiederherstellen."),
       // creator: the words also yield the node key, so the node password is required too
-      form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true },
-        ...(creator ? [{ name: "node_password", type: "password", label: "Node-Passwort", required: true }] : [])], "Wörter anzeigen",
+      form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" },
+        ...(creator ? [{ name: "node_password", type: "password", label: "Node-Passwort", required: true, dev: "node" }] : [])], "Wörter anzeigen",
         async (v, f) => {
           const r = await post("words/show", { wallet_password: v.wallet_password, node_password: v.node_password });
           clearPasswords(f); wordsPage(r.words, "Erinnerung"); return "";
@@ -215,7 +280,7 @@ function wordsSettings(st, creator) {
   } else {
     box.append(el("p", {}, "Noch nicht eingerichtet. Danach erzeugte Transaktionsschlüssel lassen sich mit 24 Wörtern wiederherstellen. " +
       "Bereits vorhandene Schlüssel und der Node-Schlüssel dieser Kette sind nur über Backups gesichert."),
-      form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true }], "Wörter einrichten",
+      form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" }], "Wörter einrichten",
         async (v) => { wordsPage((await post("words/setup", { wallet_password: v.wallet_password })).words, "Eingerichtet"); return ""; }));
   }
   const details = el("details", {}, el("summary", {}, "Wallet aus Wörtern wiederherstellen"),
@@ -243,61 +308,123 @@ async function tokensPage() {
   const list = el("table", {}, thead("Kürzel", "Name", "Gesamtmenge", "Adressen mit Guthaben"));
   for (const t of all.tokens) list.append(el("tr", {}, el("td", { class: "mono" }, t.symbol), el("td", {}, t.name),
     el("td", {}, fmtNum(t.supply)), el("td", {}, String(t.holders))));
-  const parts = [pageHead("Token", "Lern-Token erstellen, ansehen und senden."),
-    el("p", {}, "Eigene Lern-Token ohne echten Geldwert. Die Blockchain prüft bei jeder Überweisung, ob genug Guthaben da ist – " +
-      "doppelt ausgeben oder ins Minus gehen ist unmöglich.")];
-  if (APP) {
-    const pw = { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true };
-    const balOut = el("div");
-    parts.push(
-      el("h2", {}, "Mein Guthaben"),
-      form([pw], "Guthaben anzeigen", async (v, f) => {
-        const r = await post("token/balances", { wallet_password: v.wallet_password });
-        clearPasswords(f);
-        if (!r.tokens.length) return "Noch keine Token. Erstelle unten einen oder lass dir welche schicken.";
-        const t = el("table", {}, thead("Token", "Bestätigt", "inkl. ausstehend"));
-        for (const x of r.tokens) t.append(el("tr", {}, el("td", {}, x.symbol + " – " + x.name), el("td", {}, fmtNum(x.confirmed)),
-          el("td", {}, x.pending !== x.confirmed ? fmtNum(x.pending) : "–")));
-        return el("div", { class: "wrap" }, t);
-      }), balOut,
-      el("h2", {}, "Empfangen"),
-      el("p", {}, "Gib für jede Zahlung eine neue Adresse heraus – so lässt sich nicht verknüpfen, wer dir was geschickt hat."),
-      form([pw], "Neue Empfangsadresse", async (v, f) => {
-        const r = await post("token/receive", { wallet_password: v.wallet_password });
-        clearPasswords(f);
-        return el("span", {}, "Deine Adresse: ", hashText(r.address));
-      }),
-      el("h2", {}, "Senden"),
-      form([
-        { name: "symbol", type: "text", label: "Token-Kürzel", required: true },
-        { name: "to", type: "text", label: "Empfänger-Adresse (pc1…)", required: true },
-        { name: "amount", type: "number", label: "Menge", required: true },
-        pw,
-      ], "Senden", async (v, f) => {
-        const r = await post("token/send", { symbol: v.symbol.trim().toUpperCase(), to: v.to.trim(), amount: toInt(v.amount),
-          wallet_password: v.wallet_password });
-        clearPasswords(f);
-        return el("span", {}, r.ids.length + " Überweisung(en) warten auf den nächsten Block. Der Rest deines Guthabens " +
-          "geht dabei auf eine neue eigene Adresse (Wechselgeld). · ", link("#/new-block", "Jetzt Block erzeugen →"));
-      }),
-      el("details", {}, el("summary", {}, "Neuen Token erstellen"),
-        el("p", {}, "Die Gesamtmenge wird einmalig festgelegt und landet komplett bei dir. Danach kann niemand – auch du nicht – " +
-          "mehr davon erzeugen."),
-        form([
-          { name: "symbol", type: "text", label: "Kürzel (2–8 Zeichen, A–Z und 0–9, z. B. PUNKT)", required: true },
-          { name: "name", type: "text", label: "Name (z. B. Vereinspunkte)", required: true },
-          { name: "supply", type: "number", label: "Gesamtmenge", required: true },
-          pw,
-        ], "Token erstellen", async (v, f) => {
-          const r = await post("token/create", { symbol: v.symbol.trim().toUpperCase(), name: v.name, supply: toInt(v.supply),
-            wallet_password: v.wallet_password });
-          clearPasswords(f);
-          return el("span", {}, "Token " + r.symbol + " wartet auf den nächsten Block. · ", link("#/new-block", "Jetzt Block erzeugen →"));
-        })));
-  }
+  const intro = el("p", {}, "Eigene Lern-Token ohne echten Geldwert. Die Blockchain prüft bei jeder Überweisung, ob genug Guthaben da ist – " +
+    "doppelt ausgeben oder ins Minus gehen ist unmöglich.");
+  const parts = APP ? [pageHead("Wallet", "Lern-Token erstellen, ansehen und senden."), ...walletParts(intro)]
+    : [pageHead("Token", "Lern-Token erstellen, ansehen und senden."), intro];
   parts.push(el("h2", {}, "Alle Token in dieser Blockchain"),
     all.tokens.length ? el("div", { class: "wrap" }, list) : el("p", {}, "Noch keine Token."));
   view.replaceChildren(...parts);
+  if (APP && dev.wallet) view.querySelector(".wallet-hero form").requestSubmit(); // dev mode: show the balance right away
+}
+
+// Wallet (app only): balance hero with Senden / Empfangen, token cards, history.
+function walletParts(intro) {
+  const pw = { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" };
+  const cards = el("div", { class: "token-cards" }, el("p", { class: "hint" }, "Nach dem Entsperren siehst du hier deine Token."));
+  const history = el("div", { class: "history" }, el("p", { class: "hint" }, "Nach dem Entsperren siehst du hier Ein- und Ausgänge."));
+  const symbolInput = () => view.querySelector("#send-panel [name=symbol]");
+  const balance = el("div", { class: "balance", "aria-live": "polite" },
+    form([pw], "Guthaben anzeigen", async (v, f) => {
+      const r = await post("token/balances", { wallet_password: v.wallet_password });
+      clearPasswords(f);
+      showBalance(r);
+      return "";
+    }));
+  function showBalance(r) {
+    const main = [...r.tokens].sort((a, b) => b.pending - a.pending)[0];
+    if (!main) balance.replaceChildren(el("p", { class: "balance-v" }, "0"),
+      el("p", { class: "hint" }, "Noch keine Token. Erstelle unten einen oder lass dir welche schicken."));
+    else {
+      balance.replaceChildren(el("p", { class: "balance-v" }, fmtNum(main.confirmed), " ", el("span", { class: "balance-sym" }, main.symbol)),
+        el("p", { class: "balance-sub" }, main.name + (main.pending !== main.confirmed ? " · inkl. ausstehend " + fmtNum(main.pending) : "") +
+          (r.tokens.length > 1 ? " · " + (r.tokens.length - 1) + " weitere Token unten" : "")));
+      if (symbolInput() && !symbolInput().value) symbolInput().value = main.symbol;
+    }
+    cards.replaceChildren(...(r.tokens.length ? r.tokens.map((t) => el("div", { class: "card token-card" },
+      el("span", { class: "token-avatar", "aria-hidden": "true" }, t.symbol.slice(0, 2)),
+      el("div", {}, el("p", { class: "token-name" }, t.name), el("p", { class: "token-sym mono" }, t.symbol)),
+      el("p", { class: "token-amount" }, fmtNum(t.confirmed),
+        t.pending !== t.confirmed ? el("span", { class: "hint" }, "inkl. ausstehend " + fmtNum(t.pending)) : ""))) :
+      [el("p", { class: "hint" }, "Noch keine Token.")]));
+    history.replaceChildren(r.history ? historyList(r.history)
+      : el("p", { class: "hint" }, "Der Verlauf ist in dieser Version noch nicht verfügbar."));
+  }
+  const panel = (id, ...kids) => el("section", { id, class: "wallet-panel", hidden: "" }, ...kids);
+  const sendPanel = panel("send-panel", el("h2", {}, "Senden"),
+    form([
+      { name: "symbol", type: "text", label: "Token-Kürzel", required: true },
+      { name: "to", type: "text", label: "Empfänger-Adresse (pc1…)", required: true },
+      { name: "amount", type: "number", label: "Menge", required: true },
+      pw,
+    ], "Senden", async (v, f) => {
+      const r = await post("token/send", { symbol: v.symbol.trim().toUpperCase(), to: v.to.trim(), amount: toInt(v.amount),
+        wallet_password: v.wallet_password });
+      clearPasswords(f);
+      return el("span", {}, r.ids.length + " Überweisung(en) warten auf den nächsten Block. Der Rest deines Guthabens " +
+        "geht dabei auf eine neue eigene Adresse (Wechselgeld). · ", link("#/new-block", "Jetzt Block erzeugen →"));
+    }));
+  const recvOut = el("div", { class: "receive-out" });
+  const recvPanel = panel("recv-panel", el("h2", {}, "Empfangen"),
+    el("p", {}, "Gib für jede Zahlung eine neue Adresse heraus – so lässt sich nicht verknüpfen, wer dir was geschickt hat."),
+    form([pw], "Neue Empfangsadresse", async (v, f) => {
+      const r = await post("token/receive", { wallet_password: v.wallet_password });
+      clearPasswords(f);
+      const addr = hashText(r.address);
+      const again = el("button", { type: "button" }, "Noch eine neue Adresse");
+      again.addEventListener("click", () => { recvOut.replaceChildren(); f.hidden = false; f.querySelector("input, button").focus(); });
+      recvOut.replaceChildren(el("div", { class: "receive-box" }, el("p", { class: "k" }, "Deine Adresse"),
+        el("p", { class: "addr-big" }, addr), copyButton(r.address, addr),
+        el("p", { class: "hint" }, "Diese Adresse nur für eine Zahlung weitergeben. Klicken markiert die ganze Adresse."), again));
+      f.hidden = true; // the address replaces the form; "Noch eine neue Adresse" brings it back
+      return "";
+    }), recvOut);
+  const toggle = (label, ico, target, other, primary) => {
+    const b = el("button", { type: "button", class: "wallet-btn" + (primary ? " primary" : ""), "aria-expanded": "false",
+      "aria-controls": target.id }, icon(ico), label);
+    b.addEventListener("click", () => {
+      const open = target.hidden;
+      target.hidden = !open; b.setAttribute("aria-expanded", String(open));
+      if (open) { other.hidden = true; b.parentNode.querySelectorAll("button").forEach((x) => x !== b && x.setAttribute("aria-expanded", "false"));
+        target.querySelector("input:not([type=checkbox])")?.focus(); }
+    });
+    return b;
+  };
+  const hero = el("section", { class: "wallet-hero", "aria-labelledby": "bal-h" },
+    el("h2", { id: "bal-h", class: "k" }, "Mein Guthaben"), balance,
+    el("div", { class: "wallet-actions" }, toggle("Senden", ICONS.send, sendPanel, recvPanel, true),
+      toggle("Empfangen", ICONS.receive, recvPanel, sendPanel)));
+  return [hero, sendPanel, recvPanel,
+    el("h2", {}, "Meine Token"), cards,
+    el("h2", {}, "Verlauf"), history,
+    intro,
+    el("details", {}, el("summary", {}, "Neuen Token erstellen"),
+      el("p", {}, "Die Gesamtmenge wird einmalig festgelegt und landet komplett bei dir. Danach kann niemand – auch du nicht – " +
+        "mehr davon erzeugen."),
+      form([
+        { name: "symbol", type: "text", label: "Kürzel (2–8 Zeichen, A–Z und 0–9, z. B. PUNKT)", required: true },
+        { name: "name", type: "text", label: "Name (z. B. Vereinspunkte)", required: true },
+        { name: "supply", type: "number", label: "Gesamtmenge", required: true },
+        pw,
+      ], "Token erstellen", async (v, f) => {
+        const r = await post("token/create", { symbol: v.symbol.trim().toUpperCase(), name: v.name, supply: toInt(v.supply),
+          wallet_password: v.wallet_password });
+        clearPasswords(f);
+        return el("span", {}, "Token " + r.symbol + " wartet auf den nächsten Block. · ", link("#/new-block", "Jetzt Block erzeugen →"));
+      }))];
+}
+// History rows: direction is shown by arrow icon, the word Eingang/Ausgang and the sign – never by colour alone.
+// Expects [{id, time, symbol, amount, direction: "in"|"out", pending}] (shortcut: server does not send it yet).
+function historyList(items) {
+  if (!items.length) return el("p", { class: "hint" }, "Noch keine Ein- oder Ausgänge.");
+  return el("ul", { class: "tx-list" }, ...items.map((h) => {
+    const inc = h.direction === "in";
+    return el("li", { class: "tx-row " + (inc ? "in" : "out") },
+      el("span", { class: "tx-ico" }, icon(inc ? ICONS.receive : ICONS.send)),
+      el("span", { class: "tx-main" }, el("strong", {}, inc ? "Eingang" : "Ausgang"),
+        el("span", { class: "hint" }, h.pending ? "ausstehend" : time(h.time)), link("#/tx/" + h.id, short(h.id), "mono")),
+      el("span", { class: "tx-amt" }, (inc ? "+" : "−") + fmtNum(h.amount) + " " + h.symbol));
+  }));
 }
 
 // --- Certificates ---------------------------------------------------------------------------
@@ -317,7 +444,7 @@ function certResult(r) {
 }
 
 async function certsPage() {
-  const pw = { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true };
+  const pw = { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" };
   // verify
   const input = el("input", { type: "file", id: "certfile", accept: ".json,application/json" });
   const drop = el("label", { class: "drop", for: "certfile" }, dropIcon(), el("strong", {}, "Zertifikats-Datei (.json) auswählen oder hierher ziehen"), input);
@@ -444,7 +571,7 @@ function newTxPage() {
       { name: "encrypt", type: "check", label: "Inhalt verschlüsseln",
         onChange: (on, f) => { const l = f.querySelector('[data-field="passphrase"]'); l.hidden = !on; l.querySelector("input").required = on; } },
       { name: "passphrase", type: "password", label: "Passphrase für den Inhalt", min: 8, hidden: true, hint: "Nur wer sie kennt, kann den Inhalt lesen." },
-      { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true },
+      { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" },
     ], "Signieren und hinzufügen", async (v, f) => {
       const r = await post("tx", { text: v.text, wallet_password: v.wallet_password, passphrase: v.encrypt ? v.passphrase : "" });
       clearPasswords(f); f.querySelector("textarea").value = "";
@@ -465,7 +592,7 @@ async function newBlockPage() {
   }
   view.replaceChildren(
     pageHead("Block erzeugen", s.pending + " Transaktion(en) warten. Der Block wird mit dem Node-Schlüssel signiert."),
-    form([{ name: "node_password", type: "password", label: "Node-Passwort", required: true }],
+    form([{ name: "node_password", type: "password", label: "Node-Passwort", required: true, dev: "node" }],
       "Block erzeugen", async (v, f) => {
         const r = await post("block", { node_password: v.node_password });
         clearPasswords(f);
@@ -475,7 +602,7 @@ async function newBlockPage() {
 }
 
 async function settingsPage() {
-  const st = await post("settings", {});
+  const st = await post("settings", {}), authority = (await api("status")).authority;
   const toggle = el("input", { type: "checkbox", role: "switch" });
   toggle.checked = st.update_check === true;
   toggle.disabled = !st.updates_configured;
@@ -498,6 +625,7 @@ async function settingsPage() {
   });
   view.replaceChildren(
     pageHead("Einstellungen", "Updates, Wiederherstellungswörter und Datensicherung."),
+    devSettings(authority),
     el("h2", {}, "Updates"),
     el("p", {}, "Installierte Version: ", el("strong", {}, st.version)),
     el("p", {}, st.updates_configured
@@ -505,12 +633,50 @@ async function settingsPage() {
       : "Diese Version wurde ohne Update-Schlüssel gebaut – Updates sind deaktiviert."),
     el("label", { class: "row switch" }, toggle, "Beim Start automatisch nach Updates suchen"),
     el("div", { class: "actions" }, checkBtn), updOut,
-    wordsSettings(st, (await api("status")).authority),
+    wordsSettings(st, authority),
+    passwordSettings(authority),
     el("h2", {}, "Datensicherung"),
     kv([["Datenordner", hashText(st.data_dir)], ["Backup-Ordner", hashText(st.backup_dir)]]),
     el("div", { class: "actions" }, bkBtn), bkOut,
     autoBackupSettings(st),
   );
+}
+
+function devSettings(authority) {
+  const box = el("section", { "aria-labelledby": "dev-h" }, el("h2", { id: "dev-h" }, "Entwicklermodus"),
+    el("p", {}, "Zum Ausprobieren: Die App merkt sich deine Passwörter, bis du sperrst oder die App beendest. Sie liegen nur im " +
+      "Arbeitsspeicher der App, nie im Browser."));
+  if (dev.dev_mode) {
+    const lock = el("button", { type: "button", class: "danger" }, "Sperren");
+    lock.addEventListener("click", () => document.querySelector(".dev-lock").click());
+    box.append(el("div", { class: "row" }, el("span", { class: "pill warn" }, "Entwicklermodus aktiv"),
+      el("span", {}, "Gemerkt: " + [dev.wallet && "Wallet-Passwort", dev.node && "Node-Passwort"].filter(Boolean).join(", "))),
+      el("div", { class: "actions" }, lock));
+  }
+  if (!dev.wallet || (authority && !dev.node)) box.append(form([
+    { name: "wallet_password", type: "password", label: "Wallet-Passwort", dev: "wallet" },
+    ...(authority ? [{ name: "node_password", type: "password", label: "Node-Passwort (zum Erzeugen von Blöcken)", dev: "node" }] : []),
+  ], "Passwörter merken", async (v, f) => {
+    if (!v.dev_remember) throw fieldError("Bitte zuerst das Häkchen setzen.", "dev_remember");
+    clearPasswords(f); await route(); focusTitle();
+    return "";
+  }));
+  return box;
+}
+
+function passwordSettings(authority) {
+  const change = (which, label) => form([
+    { name: which + "_password", type: "password", label: "Aktuelles " + label, required: true, dev: which, quiet: true },
+    { name: "new_password", type: "password", label: "Neues " + label, required: true, min: 8, hint: "Mindestens 8 Zeichen." },
+    { name: "new_password2", type: "password", label: "Neues " + label + " wiederholen", required: true },
+  ], label + " ändern", async (v, f) => {
+    if (v.new_password !== v.new_password2) throw fieldError("Die Passwörter stimmen nicht überein.", "new_password2");
+    await post("password", { which, [which + "_password"]: v[which + "_password"], new_password: v.new_password });
+    clearPasswords(f);
+    return label + " geändert.";
+  });
+  return el("section", { "aria-labelledby": "pw-h" }, el("h2", { id: "pw-h" }, "Passwort ändern"),
+    el("div", { class: "form-grid" }, change("wallet", "Wallet-Passwort"), ...(authority ? [change("node", "Node-Passwort")] : [])));
 }
 
 function autoBackupSettings(st) {
@@ -721,7 +887,7 @@ function notaryResult(file, hash, res) {
   }
   box.append(msg("warn", "Diese Datei ist (in dieser Form) nicht notarisiert."));
   if (APP) {
-    box.append(form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true }],
+    box.append(form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" }],
       "Fingerabdruck notarisieren", async (v, f) => {
         const r = await post("notarize", { sha256: hash, wallet_password: v.wallet_password });
         clearPasswords(f);
@@ -1093,6 +1259,7 @@ async function route(ev) {
   if (ev) setMenu(false, false);
   clearInterval(bvTimer);
   document.body.classList.remove("setup");
+  if (APP) await refreshDev();
   if (APP) api("status").then((s) => {
     const b = document.getElementById("pending-badge");
     b.hidden = !s.pending; b.replaceChildren(String(s.pending), el("span", { class: "sr-only" }, " wartend"));
