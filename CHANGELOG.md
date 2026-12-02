@@ -3,6 +3,32 @@
 Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur, wenn du es erlaubt hast
 (siehe [README](README.md#automatische-updates)).
 
+## 1.8.2 – Neues Design
+
+Nur die Oberfläche ist neu. Funktionen, Daten und Schnittstellen bleiben unverändert.
+
+**Logo und Farben**
+- Neues Logo: ein „P“ aus Blöcken, als App-Icon und im Browser-Tab. Gut lesbar auch in 16 Pixeln.
+- Eigene Farbpalette für hell und dunkel, Systemschrift statt Code-Schrift für normale Links.
+
+**Aufbau**
+- Seitenleiste mit den Gruppen „Ansehen“ und „Aktionen“ auf breiten Fenstern, Knopf „Menü“ auf schmalen.
+- Übersicht mit Statusleiste oben und klarer Reihenfolge.
+- Alle Seiten haben eine Überschrift mit kurzer Erklärung. Tabellen werden auf schmalen Fenstern zu Karten.
+- Datumsangaben im deutschen Format.
+
+**Block-Ansicht**
+- Die letzten Blöcke als Karten nebeneinander, links ein Feld „wartend“ mit der Zahl der noch nicht aufgenommenen
+  Transaktionen. Farben zeigen die Art der Transaktionen (Daten, Notar, Token, Zertifikat, Sonstige).
+- Ein Klick öffnet den Block. Neue Blöcke gleiten sanft herein, außer wenn „Bewegung reduzieren“ eingestellt ist.
+
+**Block- und Transaktionsdetails**
+- Oben das Wichtige, darunter zugeklappt „Technische Details“. Bezeichnungen auf Deutsch.
+
+**Barrierefreiheit**
+- Geprüft nach WCAG 2.1 AA in hell und dunkel: Kontraste, Bedienung nur mit Tastatur, sichtbarer Fokus,
+  Beschriftungen für Bildschirmleser. Fehler werden angesagt.
+
 ## 1.8.1 – Fehlerbehebungen und Sicherheit
 
 **Wiederherstellung**

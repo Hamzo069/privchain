@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "privchain"
-version = "1.8.1"
+version = "1.8.2"
 description = "Private, local-first, privacy-oriented blockchain (learning & development platform)"
 requires-python = ">=3.11"
 dependencies = [
