@@ -16,15 +16,43 @@ if (APP) {
   document.getElementById("foot").textContent = "Lokal · Daten bleiben auf diesem PC · Updates nur mit Zustimmung";
 }
 
+// Narrow windows: the sidebar opens as a menu from the top bar (Esc closes, focus returns to the button).
+const menuBtn = document.getElementById("menu-btn"), sidebar = document.getElementById("sidebar");
+function setMenu(open, refocus) {
+  document.body.classList.toggle("nav-open", open);
+  menuBtn.setAttribute("aria-expanded", String(open));
+  if (open) document.getElementById("q").focus();
+  else if (refocus) menuBtn.focus();
+}
+menuBtn.addEventListener("click", () => setMenu(menuBtn.getAttribute("aria-expanded") !== "true", true));
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && document.body.classList.contains("nav-open")) setMenu(false, true);
+});
+sidebar.addEventListener("focusout", (ev) => {
+  if (document.body.classList.contains("nav-open") && ev.relatedTarget && !sidebar.contains(ev.relatedTarget) && ev.relatedTarget !== menuBtn)
+    setMenu(false, false);
+});
+document.getElementById("skip").addEventListener("click", (ev) => { ev.preventDefault(); view.tabIndex = -1; view.focus(); });
+// Tables stack into cards below 600 px: each cell carries its column header as data-label.
+new MutationObserver(() => {
+  for (const t of view.querySelectorAll("table:not(.kv)")) {
+    const head = t.rows[0] ? [...t.rows[0].cells].map((c) => c.textContent) : [];
+    for (const r of [...t.rows].slice(1)) [...r.cells].forEach((c, i) => { if (head[i] && !c.dataset.label) c.dataset.label = head[i]; });
+  }
+}).observe(view, { childList: true, subtree: true });
+document.addEventListener("click", (ev) => {
+  if (document.body.classList.contains("nav-open") && !sidebar.contains(ev.target) && !menuBtn.contains(ev.target)) setMenu(false, false);
+});
+
 function el(tag, attrs, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
   for (const c of children) e.append(c instanceof Node ? c : document.createTextNode(c ?? ""));
   return e;
 }
-const link = (href, text, cls) => el("a", { href, class: cls || "mono" }, text);
+const link = (href, text, cls) => el("a", cls ? { href, class: cls } : { href }, text);
 const short = (h) => (h && h.length > 20 ? h.slice(0, 10) + "…" + h.slice(-8) : h);
-const time = (ts) => new Date(ts * 1000).toLocaleString();
+const time = (ts) => new Date(ts * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const bytes = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : (n / 1024).toFixed(1) + " KB");
 
 async function api(path) {
@@ -46,7 +74,7 @@ const msg = (ok, text) => el("div", { class: "msg " + (ok ? "ok" : "bad"), role:
 
 // Builds a form; onSubmit(values) returns a Node or string shown as success, exceptions are shown as errors.
 function form(fields, submitLabel, onSubmit) {
-  const f = el("form", { class: "panel" }), out = el("div");
+  const f = el("form", { class: "panel" }), out = el("div", { "aria-live": "polite" });
   for (const x of fields) {
     if (x.type === "check") {
       const input = el("input", { type: "checkbox", name: x.name });
@@ -70,16 +98,17 @@ function form(fields, submitLabel, onSubmit) {
     ev.preventDefault();
     const v = {};
     for (const i of f.querySelectorAll("input, textarea")) v[i.name] = i.type === "checkbox" ? i.checked : i.value;
-    btn.disabled = true; out.replaceChildren();
+    btn.disabled = true; btn.setAttribute("aria-busy", "true"); out.replaceChildren();
     try { out.replaceChildren(msg(true, await onSubmit(v, f))); }
     catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
-    finally { btn.disabled = false; }
+    finally { btn.disabled = false; btn.removeAttribute("aria-busy"); }
   });
   return f;
 }
 const clearPasswords = (f) => f.querySelectorAll("input[type=password]").forEach((i) => (i.value = ""));
 
 function setupPage() {
+  document.body.classList.add("setup");
   view.replaceChildren(
     el("h1", {}, "PrivChain einrichten"),
     el("p", {}, "Lege zwei Passwörter fest. Sie verschlüsseln deine Schlüssel auf diesem PC. " +
@@ -217,7 +246,7 @@ async function tokensPage() {
           wallet_password: v.wallet_password });
         clearPasswords(f);
         return el("span", {}, r.ids.length + " Überweisung(en) warten auf den nächsten Block. Der Rest deines Guthabens " +
-          "geht dabei auf eine neue eigene Adresse (Wechselgeld). · ", link("#/new-block", "Jetzt Block erzeugen →", ""));
+          "geht dabei auf eine neue eigene Adresse (Wechselgeld). · ", link("#/new-block", "Jetzt Block erzeugen →"));
       }),
       el("details", {}, el("summary", {}, "Neuen Token erstellen"),
         el("p", {}, "Die Gesamtmenge wird einmalig festgelegt und landet komplett bei dir. Danach kann niemand – auch du nicht – " +
@@ -231,7 +260,7 @@ async function tokensPage() {
           const r = await post("token/create", { symbol: v.symbol.trim().toUpperCase(), name: v.name, supply: toInt(v.supply),
             wallet_password: v.wallet_password });
           clearPasswords(f);
-          return el("span", {}, "Token " + r.symbol + " wartet auf den nächsten Block. · ", link("#/new-block", "Jetzt Block erzeugen →", ""));
+          return el("span", {}, "Token " + r.symbol + " wartet auf den nächsten Block. · ", link("#/new-block", "Jetzt Block erzeugen →"));
         })));
   }
   parts.push(el("h2", {}, "Alle Token in dieser Blockchain"),
@@ -250,7 +279,7 @@ function certResult(r) {
     : msg(false, "✗ Widerrufen am " + time(r.revoked_at) + ".");
   return el("div", { class: "result" }, head, kv([
     ["Titel", c.title], ["Ausgestellt für", c.holder], ["Details", c.details || "–"],
-    ["Aussteller (Selbstangabe)", c.issuer_name], ["Aussteller-Adresse", link("#/address/" + r.issuer, r.issuer)],
+    ["Aussteller (Selbstangabe)", c.issuer_name], ["Aussteller-Adresse", link("#/address/" + r.issuer, r.issuer, "mono")],
     ["Registriert in Block", link("#/block/" + r.block_height, String(r.block_height))],
   ]), el("p", { class: "hint" }, "Verlässlich ist die Aussteller-Adresse – sofern du sie aus einer vertrauenswürdigen Quelle kennst. Der Name ist eine Selbstangabe."));
 }
@@ -279,10 +308,10 @@ async function certsPage() {
     const cell = el("td");
     if (c.status === "valid") {
       const out = el("div");
-      const btn = el("button", {}, "Widerrufen");
+      const btn = el("button", { class: "danger" }, "Widerrufen");
       btn.addEventListener("click", () => cell.replaceChildren(form([pw], "Endgültig widerrufen", async (v) => {
         await post("cert/revoke", { tx: c.tx, wallet_password: v.wallet_password });
-        return el("span", {}, "Widerruf wartet auf den nächsten Block. · ", link("#/new-block", "Block erzeugen →", ""));
+        return el("span", {}, "Widerruf wartet auf den nächsten Block. · ", link("#/new-block", "Block erzeugen →"));
       }), out));
       cell.append(btn);
     }
@@ -307,7 +336,7 @@ async function certsPage() {
       clearPasswords(f);
       const out = el("div");
       return el("div", {}, el("p", {}, "Ausgestellt. Gib dem Empfänger beide Dateien: " + r.paths.join(" · ")),
-        el("div", { class: "actions" }, link("#/new-block", "Jetzt Block erzeugen →", ""),
+        el("div", { class: "actions" }, link("#/new-block", "Jetzt Block erzeugen →"),
           actionButton("Ordner öffnen", false, out, () => post("anchor/open-folder"))), out);
     }),
     el("h2", {}, "Von dir ausgestellt"),
@@ -384,8 +413,8 @@ function newTxPage() {
     ], "Signieren und hinzufügen", async (v, f) => {
       const r = await post("tx", { text: v.text, wallet_password: v.wallet_password, passphrase: v.encrypt ? v.passphrase : "" });
       clearPasswords(f); f.querySelector("textarea").value = "";
-      return el("span", {}, "Transaktion wartet auf den nächsten Block: ", link("#/tx/" + r.id, short(r.id)), " · ",
-        link("#/new-block", "Jetzt Block erzeugen →", ""));
+      return el("span", {}, "Transaktion wartet auf den nächsten Block: ", link("#/tx/" + r.id, short(r.id), "mono"), " · ",
+        link("#/new-block", "Jetzt Block erzeugen →"));
     }),
   );
 }
@@ -396,7 +425,7 @@ async function newBlockPage() {
     view.replaceChildren(el("h1", {}, "Block erzeugen"),
       el("p", {}, "Blöcke erzeugt nur der Ersteller dieser Blockchain. Deine Transaktionen (" + s.pending + " ausstehend) werden " +
         "beim nächsten Abgleich an das Netzwerk geschickt und dort in einen Block aufgenommen."),
-      link("#/network", "Zum Netzwerk →", ""));
+      link("#/network", "Zum Netzwerk →"));
     return;
   }
   view.replaceChildren(
@@ -480,7 +509,7 @@ function updateInfo(u) {
     catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); btn.disabled = false; btn.textContent = "Erneut versuchen"; }
   });
   return el("div", { class: "msg ok" }, el("p", {}, "Neue Version " + u.latest + " verfügbar (installiert: " + u.current + ")."),
-    u.notes ? el("pre", {}, u.notes) : "", btn, out);
+    u.notes ? el("details", {}, el("summary", {}, "Was ist neu?"), el("pre", {}, u.notes)) : "", btn, out);
 }
 
 // SHA-256 is computed here in the window – the file itself never leaves this page.
@@ -530,9 +559,9 @@ async function filesPage() {
 function actionButton(label, primary, out, fn) {
   const b = el("button", primary ? { class: "primary" } : {}, label);
   b.addEventListener("click", async () => {
-    b.disabled = true;
+    b.disabled = true; b.setAttribute("aria-busy", "true");
     try { await fn(); } catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
-    finally { b.disabled = false; }
+    finally { b.disabled = false; b.removeAttribute("aria-busy"); }
   });
   return b;
 }
@@ -635,10 +664,10 @@ function notaryResult(file, hash, res) {
     for (const r of res.records) {
       t.append(el("tr", {}, el("td", {}, r.status === "confirmed" ? "bestätigt" : "ausstehend"),
         el("td", {}, r.block_height !== null ? link("#/block/" + r.block_height, String(r.block_height)) : "–"),
-        el("td", {}, time(r.block_timestamp || r.tx_timestamp)), el("td", {}, link("#/tx/" + r.tx_id, short(r.tx_id)))));
+        el("td", {}, time(r.block_timestamp || r.tx_timestamp)), el("td", {}, link("#/tx/" + r.tx_id, short(r.tx_id), "mono"))));
     }
     box.append(el("div", { class: "wrap" }, t));
-    if (!first && APP) box.append(el("p", {}, link("#/new-block", "Jetzt Block erzeugen →", "")));
+    if (!first && APP) box.append(el("p", {}, link("#/new-block", "Jetzt Block erzeugen →")));
     if (APP) box.append(anchorSection(file, hash, res.anchor), exportSection(file, hash));
     else if (res.anchor) box.append(anchorStatus(res.anchor));
     return box;
@@ -649,13 +678,19 @@ function notaryResult(file, hash, res) {
       "Fingerabdruck notarisieren", async (v, f) => {
         const r = await post("notarize", { sha256: hash, wallet_password: v.wallet_password });
         clearPasswords(f);
-        return el("span", {}, "Notarisierung ", link("#/tx/" + r.id, short(r.id)), " wartet auf den nächsten Block · ",
-          link("#/new-block", "Jetzt Block erzeugen →", ""));
+        return el("span", {}, "Notarisierung ", link("#/tx/" + r.id, short(r.id), "mono"), " wartet auf den nächsten Block · ",
+          link("#/new-block", "Jetzt Block erzeugen →"));
       }));
     box.append(anchorSection(file, hash, res.anchor));
     if (res.anchor) box.append(exportSection(file, hash));
   } else if (res.anchor) box.append(anchorStatus(res.anchor));
   return box;
+}
+
+function closeBanner() {
+  const x = el("button", { class: "icon-btn banner-close", type: "button", "aria-label": "Hinweis schließen" }, "×");
+  x.addEventListener("click", () => (document.getElementById("banner").hidden = true));
+  return x;
 }
 
 async function startupUpdate() {
@@ -672,7 +707,7 @@ async function startupUpdate() {
   } else if (st.update_check) {
     try {
       const u = await post("update/check");
-      if (u.available) { banner.replaceChildren(updateInfo(u)); banner.hidden = false; }
+      if (u.available) { banner.replaceChildren(updateInfo(u), closeBanner()); banner.hidden = false; }
     } catch { /* offline: stay silent */ }
   }
 }
@@ -681,11 +716,19 @@ function card(k, v, small) {
   return el("div", { class: "card" }, el("div", { class: "k" }, k), el("div", { class: "v" + (small ? " small" : "") }, v));
 }
 function kv(rows) {
-  const t = el("table");
+  const t = el("table", { class: "kv" });
   for (const [k, v] of rows) t.append(el("tr", {}, el("th", {}, k), el("td", {}, v)));
   return el("div", { class: "wrap" }, t);
 }
 function verdict(ok, yes, no) { return el("span", { class: ok ? "ok" : "bad" }, ok ? yes : no); }
+
+// One status-strip row: pill (word, never colour alone) + plain sentence + optional action link.
+function statusRow(kind, word, text, href, label) {
+  const pill = el("span", { class: "pill " + kind }, word), txt = el("span", { class: "text" }, text);
+  const row = el("li", {}, pill, txt);
+  if (href) row.append(link(href, label));
+  return row;
+}
 
 async function dashboard() {
   const s = await api("status");
@@ -695,49 +738,79 @@ async function dashboard() {
     return;
   }
   const list = await api("blocks?limit=15");
-  const integrity = el("span", { class: "warn" }, "wird geprüft …");
+  const n = s.network, net = { "local-only": "nur lokal", tor: "Tor", "local-test": "Test (lokal)" }[n.mode] + " · " +
+    n.nodes + (n.nodes === 1 ? " Node" : " Nodes");
+  const overall = el("li", {}, el("span", { class: "pill" }, "Prüfung"), el("span", { class: "text" }, "Wird geprüft …"));
+  const rows = el("ul", { class: "status-rows", "aria-live": "polite" }, overall);
+  const p = s.pending;
+  rows.append(!p ? statusRow("ok", "Nichts offen", "Nichts wartet auf Bestätigung.")
+    : !APP ? statusRow("warn", p + " wartend", p + (p === 1 ? " Eintrag wartet" : " Einträge warten") + " auf Bestätigung.")
+    : s.authority ? statusRow("warn", p + " wartend", p + (p === 1 ? " Eintrag wartet" : " Einträge warten") + " auf Bestätigung.", "#/new-block", "Block erzeugen →")
+    : statusRow("warn", p + " wartend", p + (p === 1 ? " Eintrag wird" : " Einträge werden") + " beim nächsten Abgleich gesendet.", "#/network", "Netzwerk →"));
+  rows.append(n.mode === "local-only" ? statusRow("", "Aus", "Netzwerk aus – nur dieser PC.")
+    : n.mode === "local-test" ? statusRow("info", "Test", "Test-Netzwerk (nur dieser PC) · " + net + ".")
+    : n.state === "ready" ? statusRow("ok", "Verbunden", "Über Tor verbunden · " + n.nodes + (n.nodes === 1 ? " Node." : " Nodes."))
+    : n.state === "error" ? statusRow("bad", "Fehler", "Netzwerkfehler.", APP ? "#/network" : "", "Netzwerk →")
+    : statusRow("", "Verbinde", "Verbinde mit Tor …"));
+  if (APP) {
+    post("settings", {}).then((st) => {
+      const old = st.last_auto_backup && Date.now() / 1000 - st.last_auto_backup > 3 * 86400;
+      rows.append(st.last_auto_backup_error ? statusRow("bad", "Backup", "Letztes Backup fehlgeschlagen.", "#/settings", "Einstellungen →")
+        : !st.auto_backup_dir ? statusRow("warn", "Backup aus", "Automatisches Backup ist aus.", "#/settings", "Einrichten →")
+        : st.last_auto_backup ? statusRow(old ? "warn" : "ok", "Backup", "Letztes automatisches Backup: " + time(st.last_auto_backup) + ".")
+        : statusRow("", "Backup", "Noch kein automatisches Backup."));
+    }).catch(() => {});
+  }
+  const strip = el("section", { class: "status-strip", "aria-labelledby": "state-h" }, el("h2", { id: "state-h", class: "sr-only" }, "Zustand"), rows);
+  const integrityDetail = el("span", {}, "wird geprüft …");
   const errors = el("div");
-  view.replaceChildren(
-    el("h1", {}, "Übersicht"),
-    APP ? el("div", { class: "actions top-actions" },
-      link("#/new-tx", "+ Neue Transaktion", ""), link("#/new-block", "Block erzeugen", "")) : "",
-    el("div", { class: "grid" },
-      card("Blockhöhe", String(s.height)),
-      card("Blöcke", String(s.blocks)),
-      card("Transaktionen", String(s.transactions)),
-      card("Ausstehend (Mempool)", String(s.pending)),
-      card("Integrität", integrity, true),
-      card("Netzwerk", { "local-only": "nur lokal", tor: "Tor", "local-test": "Test (lokal)" }[s.network.mode] + " · " +
-        s.network.nodes + (s.network.nodes === 1 ? " Node" : " Nodes"), true),
-      card("Datenbank", s.database.engine + " v" + s.database.schema_version + " · " + bytes(s.database.size_bytes) +
-        " · " + s.database.integrity, true),
-      card("Konsens", s.consensus, true)),
-    errors,
-    el("h2", {}, "Kette"),
+  // Placeholder: the visual block view is built separately and goes into this container.
+  const blockview = el("section", { id: "blockview", "aria-labelledby": "blockview-h" }, el("h2", { id: "blockview-h" }, "Blöcke"),
+    el("div", { class: "blockview-slot" }));
+  const older = list.blocks.length && list.blocks[list.blocks.length - 1].height > 0
+    ? el("p", {}, link("#/blocks/" + list.blocks[list.blocks.length - 1].height, "Ältere Blöcke →")) : "";
+  const details = el("details", {}, el("summary", {}, "Technische Details"),
     kv([
-      ["Genesis-Block", link("#/block/0", s.genesis_hash)],
+      ["Blockhöhe", String(s.height)],
+      ["Integrität", integrityDetail],
+      ["Netzwerk", net],
+      ["Datenbank", s.database.engine + " v" + s.database.schema_version + " · " + bytes(s.database.size_bytes) + " · " + s.database.integrity],
+      ["Konsens", s.consensus],
+      ["Genesis-Block", link("#/block/0", s.genesis_hash, "mono")],
       ["Genesis gepinnt", s.genesis_pinned ? verdict(s.genesis_pinned === s.genesis_hash, "ja, stimmt überein", "ABWEICHUNG") : "nein"],
-      ["Letzter Block", s.latest ? link("#/block/" + s.latest.height, s.latest.hash) : "–"],
+      ["Letzter Block", s.latest ? link("#/block/" + s.latest.height, s.latest.hash, "mono") : "–"],
       ["Transaktionstypen", s.tx_types.join(", ")],
       ["Version", s.version],
     ]),
-    el("h2", {}, "Neueste Blöcke"),
-    blockTable(list.blocks),
+    el("h2", {}, "Neueste Blöcke"), blockTable(list.blocks), older);
+  view.replaceChildren(
+    el("div", { class: "page-head" }, el("div", {}, el("h1", {}, "Übersicht"),
+      el("p", { class: "lead" }, "Deine Blockchain auf diesem PC auf einen Blick.")),
+      APP ? el("div", { class: "actions" }, link("#/new-tx", "+ Neue Transaktion", "btn")) : ""),
+    strip,
+    errors,
+    blockview,
+    el("div", { class: "grid stats" },
+      card("Blöcke", fmtNum(s.blocks)),
+      card("Transaktionen", fmtNum(s.transactions)),
+      card("Wartend", fmtNum(s.pending)),
+      card("Letzter Block", s.latest ? time(s.latest.timestamp) : "–", true)),
+    details,
   );
-  if (list.blocks.length && list.blocks[list.blocks.length - 1].height > 0) {
-    view.append(el("p", {}, link("#/blocks/" + list.blocks[list.blocks.length - 1].height, "Ältere Blöcke →", "")));
-  }
   const v = await api("validate");
-  integrity.replaceChildren(verdict(v.ok, "gültig (" + v.blocks_checked + " Blöcke geprüft)", "UNGÜLTIG"));
-  integrity.className = "";
-  if (!v.ok) errors.replaceChildren(el("h2", {}, "Gefundene Probleme"), el("pre", {}, v.errors.join("\n")));
+  const ok = v.ok && s.database.integrity === "ok" && (!s.genesis_pinned || s.genesis_pinned === s.genesis_hash);
+  overall.replaceWith(ok ? statusRow("ok", "In Ordnung", "Alles in Ordnung – " + v.blocks_checked + " Blöcke geprüft.")
+    : statusRow("bad", "Problem", "Problem gefunden – Details unten."));
+  integrityDetail.replaceChildren(verdict(v.ok, "gültig (" + v.blocks_checked + " Blöcke geprüft)", "UNGÜLTIG"));
+  strip.classList.add(ok ? "good" : "problem");
+  if (!v.ok) { details.open = true; errors.replaceChildren(el("h2", {}, "Gefundene Probleme"), el("pre", {}, v.errors.join("\n"))); }
 }
 
 function blockTable(blocks) {
   const t = el("table", {}, el("tr", {}, el("th", {}, "Höhe"), el("th", {}, "Hash"), el("th", {}, "Zeit"), el("th", {}, "Tx")));
   for (const b of blocks) {
     t.append(el("tr", {}, el("td", {}, link("#/block/" + b.height, String(b.height))),
-      el("td", {}, link("#/block/" + b.height, short(b.hash))), el("td", {}, time(b.timestamp)), el("td", {}, String(b.tx_count))));
+      el("td", {}, link("#/block/" + b.height, short(b.hash), "mono")), el("td", {}, time(b.timestamp)), el("td", {}, String(b.tx_count))));
   }
   return el("div", { class: "wrap" }, t);
 }
@@ -746,21 +819,21 @@ async function blocksPage(before) {
   const list = await api("blocks?limit=50&before=" + before);
   view.replaceChildren(el("h1", {}, "Blöcke unter Höhe " + before), blockTable(list.blocks));
   const last = list.blocks[list.blocks.length - 1];
-  if (last && last.height > 0) view.append(el("p", {}, link("#/blocks/" + last.height, "Ältere Blöcke →", "")));
+  if (last && last.height > 0) view.append(el("p", {}, link("#/blocks/" + last.height, "Ältere Blöcke →")));
 }
 
 async function blockPage(ref) {
   const b = await api("block/" + ref), h = b.header;
   const txs = el("table", {}, el("tr", {}, el("th", {}, "ID"), el("th", {}, "Typ"), el("th", {}, "Zeit")));
-  for (const t of b.txs) txs.append(el("tr", {}, el("td", {}, link("#/tx/" + t.id, t.id)), el("td", {}, t.type), el("td", {}, time(t.timestamp))));
+  for (const t of b.txs) txs.append(el("tr", {}, el("td", {}, link("#/tx/" + t.id, t.id, "mono")), el("td", {}, t.type), el("td", {}, time(t.timestamp))));
   const nav = el("div", { class: "row" });
-  if (h.height > 0) nav.append(link("#/block/" + (h.height - 1), "← Block " + (h.height - 1), ""));
-  nav.append(link("#/block/" + (h.height + 1), "Block " + (h.height + 1) + " →", ""));
+  if (h.height > 0) nav.append(link("#/block/" + (h.height - 1), "← Block " + (h.height - 1)));
+  nav.append(link("#/block/" + (h.height + 1), "Block " + (h.height + 1) + " →"));
   view.replaceChildren(
     el("h1", {}, h.height === 0 ? "Genesis-Block" : "Block " + h.height), nav, el("h2", {}, "Header"),
     kv([
       ["Blocknummer", String(h.height)], ["Hash", el("span", { class: "mono" }, b.hash)],
-      ["Previous Hash", h.height > 0 ? link("#/block/" + (h.height - 1), h.prev_hash) : el("span", { class: "mono" }, h.prev_hash)],
+      ["Previous Hash", h.height > 0 ? link("#/block/" + (h.height - 1), h.prev_hash, "mono") : el("span", { class: "mono" }, h.prev_hash)],
       ["Timestamp", time(h.timestamp) + " (" + h.timestamp + ")"],
       ["Merkle Root", el("span", { class: "mono" }, h.merkle_root)],
       ["Transaktionen", String(h.tx_count)], ["Version", String(h.version)],
@@ -789,13 +862,13 @@ async function txPage(id) {
     el("h2", {}, "Payload"),
     r.notary_sha256 ? kv([["Notarisierter Fingerabdruck (SHA-256)", el("span", { class: "mono" }, r.notary_sha256)]]) :
     t.type === "cert_issue" ? kv([["Zertifikat registriert", "Fingerabdruck " + t.payload.digest],
-      ["Aussteller-Adresse", link("#/address/" + r.sender_address, r.sender_address)]]) :
-    t.type === "cert_revoke" ? kv([["Widerruf von", link("#/tx/" + t.payload.cert, t.payload.cert)]]) :
+      ["Aussteller-Adresse", link("#/address/" + r.sender_address, r.sender_address, "mono")]]) :
+    t.type === "cert_revoke" ? kv([["Widerruf von", link("#/tx/" + t.payload.cert, t.payload.cert, "mono")]]) :
     r.token && t.type === "token_create" ? kv([["Neuer Token", r.token.symbol + " – " + r.token.name],
-      ["Gesamtmenge", fmtNum(r.token.supply)], ["An", link("#/address/" + r.token.to, r.token.to)]]) :
+      ["Gesamtmenge", fmtNum(r.token.supply)], ["An", link("#/address/" + r.token.to, r.token.to, "mono")]]) :
     r.token ? kv([["Token", r.token.token], ["Menge", fmtNum(r.token.amount)],
-      ["Von", link("#/address/" + r.sender_address, r.sender_address)], ["An", link("#/address/" + r.token.to, r.token.to)],
-      ["Rest (Wechselgeld) an", r.token.change ? link("#/address/" + r.token.change, r.token.change) : "–"]]) :
+      ["Von", link("#/address/" + r.sender_address, r.sender_address, "mono")], ["An", link("#/address/" + r.token.to, r.token.to, "mono")],
+      ["Rest (Wechselgeld) an", r.token.change ? link("#/address/" + r.token.change, r.token.change, "mono") : "–"]]) :
     r.encrypted && APP
       ? form([{ name: "passphrase", type: "password", label: "Passphrase", required: true }], "Entschlüsseln",
           async (v) => el("pre", {}, (await post("decrypt", { id: t.id, passphrase: v.passphrase })).text))
@@ -804,8 +877,18 @@ async function txPage(id) {
   );
 }
 
-async function route() {
+async function route(ev) {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
+  for (const a of document.querySelectorAll("#appnav a")) {
+    if (a.getAttribute("href") === "#/" + parts[0]) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  if (ev) setMenu(false, false);
+  document.body.classList.remove("setup");
+  if (APP) api("status").then((s) => {
+    const b = document.getElementById("pending-badge");
+    b.hidden = !s.pending; b.replaceChildren(String(s.pending), el("span", { class: "sr-only" }, " wartend"));
+  }).catch(() => {});
   try {
     if (parts[0] === "block" && parts[1]) await blockPage(parts[1]);
     else if (parts[0] === "blocks" && parts[1]) await blocksPage(parts[1]);
@@ -820,18 +903,29 @@ async function route() {
     else if (APP && parts[0] === "settings") await settingsPage();
     else await dashboard();
   } catch (e) {
-    view.replaceChildren(el("h1", {}, "Nicht gefunden"), el("p", {}, String(e.message)), link("#/", "Zur Übersicht", ""));
+    view.replaceChildren(el("h1", {}, "Nicht gefunden"), el("p", {}, String(e.message)), link("#/", "Zur Übersicht"));
   }
+  const h1 = view.querySelector("h1");
+  if (h1) document.title = h1.textContent + " – PrivChain";
+  if (ev && h1) { h1.tabIndex = -1; h1.focus(); }
 }
 
 document.getElementById("search").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const q = document.getElementById("q").value.trim().toLowerCase();
+  const q = document.getElementById("q").value.trim().toLowerCase(), qi = document.getElementById("q");
+  const smsg = document.getElementById("search-msg");
+  smsg.textContent = ""; qi.removeAttribute("aria-invalid");
   if (/^pc1[0-9a-f]{40}$/.test(q)) location.hash = "#/address/" + q;
   else if (/^\d+$/.test(q)) location.hash = "#/block/" + q;
   else if (/^[0-9a-f]{64}$/.test(q)) {
     try { await api("tx/" + q); location.hash = "#/tx/" + q; } catch { location.hash = "#/block/" + q; }
+  } else {
+    smsg.textContent = "Nicht erkannt. Gib eine Blockhöhe (z. B. 7), einen 64-stelligen Hash oder eine Adresse (pc1…) ein.";
+    qi.setAttribute("aria-invalid", "true"); qi.setAttribute("aria-describedby", "search-msg");
   }
+});
+document.getElementById("q").addEventListener("input", () => {
+  document.getElementById("search-msg").textContent = ""; document.getElementById("q").removeAttribute("aria-invalid");
 });
 window.addEventListener("hashchange", route);
 route();
