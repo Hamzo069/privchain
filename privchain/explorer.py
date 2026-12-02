@@ -163,6 +163,10 @@ class WriteApi:
         self.lock = threading.Lock()
         self._pending_update = None
         self.network = network  # set by the app; None = networking unavailable
+        # dev mode ("Entwicklermodus"): passwords remembered in RAM only, read/written under self.lock.
+        # shortcut: Python strings can't be wiped securely (copies may linger in RAM until overwritten),
+        # upgrade to an OS keyring or mlock'ed bytearray if dev mode is ever offered to end users.
+        self._dev = {"wallet_password": None, "node_password": None}
 
     def handle(self, path: str, body: dict):
         # network actions can take a minute over Tor and lock internally only while writing
@@ -185,7 +189,9 @@ class WriteApi:
                   "/api/cert/issue": self.cert_issue, "/api/cert/revoke": self.cert_revoke,
                   "/api/cert/verify": self.cert_verify, "/api/cert/issued": self.cert_issued,
                   "/api/settings": self.settings, "/api/update/check": self.update_check,
-                  "/api/update/install": self.update_install}.get(path)
+                  "/api/update/install": self.update_install, "/api/password": self.password,
+                  "/api/dev/enable": self.dev_enable, "/api/dev/lock": self.dev_lock,
+                  "/api/dev/status": self.dev_status}.get(path)
             return self._call(fn, body) if fn else (404, {"error": "not found"})
 
     @staticmethod
@@ -202,6 +208,42 @@ class WriteApi:
             raise ValidationError("chain not initialized")
         return SQLiteStorage(self.dd.db)
 
+    # -- dev mode ---------------------------------------------------------------
+    def _pw(self, b, name):
+        """Password from the request; in dev mode the remembered one if the request has none."""
+        return _str(b, name) if b.get(name) or not self._dev[name] else self._dev[name]
+
+    def dev_status(self, b):
+        w, n = self._dev["wallet_password"] is not None, self._dev["node_password"] is not None
+        return {"dev_mode": w or n, "wallet": w, "node": n}
+
+    def dev_enable(self, b):
+        """Verify every given password against its key file first; store only if all are right."""
+        given = {k: _str(b, k) for k in self._dev if b.get(k)}
+        if not given:
+            raise ValidationError("wallet_password or node_password required")
+        for k, pw in given.items():
+            Wallet.load(self.dd.user_wallet if k == "wallet_password" else self.dd.node_key, pw)
+        self._dev.update(given)
+        return self.dev_status(b)
+
+    def dev_lock(self, b):
+        self._dev.update(wallet_password=None, node_password=None)
+        return self.dev_status(b)
+
+    def password(self, b):
+        """Change a password: {"which": "wallet"|"node", "<which>_password": current, "new_password"}."""
+        which = b.get("which")
+        if which not in ("wallet", "node"):
+            raise ValidationError("which must be 'wallet' or 'node'")
+        name = f"{which}_password"
+        w = Wallet.load(self.dd.user_wallet if which == "wallet" else self.dd.node_key, self._pw(b, name))
+        new = _str(b, "new_password")
+        w.change_password(new)
+        if self._dev[name] is not None:
+            self._dev[name] = new
+        return {"changed": which}
+
     def init(self, b):
         genesis, words = node.initialize(self.dd, _str(b, "node_password"), _str(b, "wallet_password"))
         return {"genesis": genesis, "words": words}
@@ -214,7 +256,7 @@ class WriteApi:
                 raise WalletError("passphrase must have at least 8 characters")
             payload = txm.seal_text(_str(b, "passphrase"), text)
         txm._validate_data(payload)  # fail before touching the wallet
-        wallet = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        wallet = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
         key = wallet.new_key("one-time")  # privacy default: fresh key per transaction
         s = self._store()
         try:
@@ -227,7 +269,7 @@ class WriteApi:
     def notarize(self, b):
         payload = {"sha256": _str(b, "sha256")}
         txm._validate_notary(payload)  # fail before touching the wallet
-        wallet = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        wallet = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
         key = wallet.new_key("one-time")
         s = self._store()
         try:
@@ -297,7 +339,7 @@ class WriteApi:
 
     # -- tokens -------------------------------------------------------------------
     def _wallet_and_store(self, b):
-        wallet = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        wallet = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
         return wallet, self._store()
 
     def token_create(self, b):
@@ -316,7 +358,7 @@ class WriteApi:
             s.close()
 
     def token_receive(self, b):
-        return {"address": tokens.receive_address(Wallet.load(self.dd.user_wallet, _str(b, "wallet_password")))}
+        return {"address": tokens.receive_address(Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password")))}
 
     def token_balances(self, b):
         wallet, s = self._wallet_and_store(b)
@@ -435,10 +477,10 @@ class WriteApi:
 
     # -- recovery words ---------------------------------------------------------
     def words_show(self, b):
-        user = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        user = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
         words = user.words
         if self.dd.node_key.exists():  # the words also yield the authority key: node password required
-            nw = Wallet.load(self.dd.node_key, _str(b, "node_password"))
+            nw = Wallet.load(self.dd.node_key, self._pw(b, "node_password"))
             # migrate 1.4–1.8 creator wallets (also an old user.wallet copied back from a backup):
             # words live only in node.wallet, user.wallet keeps just the user-key branch
             if words and nw.words in (None, words):
@@ -451,7 +493,7 @@ class WriteApi:
         return {"words": words}
 
     def words_setup(self, b):
-        w = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        w = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
         words = new_words()
         w.set_words(words)
         self.dd.update_config(recovery_words=True)
@@ -476,7 +518,7 @@ class WriteApi:
         if not self.dd.node_key.exists():
             raise ValidationError("only the creator of this blockchain produces blocks – your transactions are "
                                   "sent to the network and included there")
-        authority = Wallet.load(self.dd.node_key, _str(b, "node_password")).first_key()
+        authority = Wallet.load(self.dd.node_key, self._pw(b, "node_password")).first_key()
         s = self._store()
         try:
             blk = Blockchain(s).produce_block(authority)

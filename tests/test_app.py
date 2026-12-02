@@ -228,6 +228,50 @@ class AppApiTest(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/update/install")[0], 400)
         self.assertEqual(self.installed, [])
 
+    def test_dev_mode(self):
+        self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})
+        off = {"dev_mode": False, "wallet": False, "node": False}
+        self.assertEqual(self.req("POST", "/api/dev/status"), (200, off))
+        self.assertEqual(self.req("POST", "/api/tx", {"text": "a"})[0], 400)  # no dev mode: password required
+        # token required, read-only GET side has no dev endpoints
+        for p in ("/api/dev/enable", "/api/dev/lock", "/api/dev/status", "/api/password"):
+            self.assertEqual(self.req("POST", p, {"wallet_password": "walletpass1"}, token=None)[0], 403)
+            self.assertEqual(self.req("GET", p)[0], 404)
+        # wrong password (alone or next to a right one) stores nothing
+        self.assertEqual(self.req("POST", "/api/dev/enable", {"wallet_password": "wrongpass"})[0], 400)
+        st, r = self.req("POST", "/api/dev/enable", {"wallet_password": "walletpass1", "node_password": "wrongpass"})
+        self.assertEqual(st, 400)
+        self.assertNotIn("wrongpass", json.dumps(r))
+        self.assertEqual(self.req("POST", "/api/dev/status")[1], off)
+        self.assertEqual(self.req("POST", "/api/dev/enable", {})[0], 400)
+        # right passwords: write actions work without asking again; no password in any response
+        responses = [self.req("POST", "/api/dev/enable", {"wallet_password": "walletpass1"}),
+                     self.req("POST", "/api/dev/enable", {"node_password": "nodepass1"})]
+        self.assertEqual(responses[-1], (200, {"dev_mode": True, "wallet": True, "node": True}))
+        responses += [self.req("POST", "/api/tx", {"text": "a"}), self.req("POST", "/api/block", {}),
+                      self.req("POST", "/api/token/create", {"symbol": "DEV", "name": "d", "supply": 5}),
+                      self.req("POST", "/api/words/show", {}), self.req("POST", "/api/dev/status")]
+        self.assertEqual([st for st, _ in responses], [200] * len(responses))
+        self.assertNotIn("pass1", json.dumps([r for _, r in responses]))
+        # an explicitly supplied password still wins
+        self.assertEqual(self.req("POST", "/api/tx", {"text": "b", "wallet_password": "wrongpass"})[0], 400)
+        # change password in dev mode: memory follows, old password is gone
+        self.assertEqual(self.req("POST", "/api/password", {"which": "wallet", "new_password": "short"})[0], 400)
+        st, r = self.req("POST", "/api/password", {"which": "wallet", "new_password": "walletpass2"})
+        self.assertEqual((st, r), (200, {"changed": "wallet"}))
+        Wallet.load(self.dd.user_wallet, "walletpass2")
+        self.assertEqual(self.req("POST", "/api/tx", {"text": "c"})[0], 200)
+        self.assertEqual(self.req("POST", "/api/tx", {"text": "c", "wallet_password": "walletpass1"})[0], 400)
+        # lock clears both
+        self.assertEqual(self.req("POST", "/api/dev/lock"), (200, off))
+        self.assertEqual(self.req("POST", "/api/tx", {"text": "d"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/block", {})[0], 400)
+        # change password outside dev mode needs the current one and stores nothing
+        body = {"which": "node", "node_password": "nodepass1", "new_password": "nodepass2"}
+        self.assertEqual(self.req("POST", "/api/password", body)[0], 200)
+        self.assertEqual(self.req("POST", "/api/dev/status")[1], off)
+        self.assertEqual(self.req("POST", "/api/block", {"node_password": "nodepass2"})[0], 200)
+
     def test_weak_token_rejected(self):
         with self.assertRaises(ValueError):
             make_server(self.dd, port=0, write=WriteApi(self.dd, Path(".")), token="short")

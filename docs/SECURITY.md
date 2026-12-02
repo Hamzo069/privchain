@@ -29,6 +29,7 @@
   Privat-PC unverhältnismäßig.
 - **Schreib-API nur für die eigene App:** Der Token entsteht bei jedem App-Start neu und existiert nur im App-Fenster.
   Der Explorer aus der CLI bleibt nur lesend. Dauerhafte API-Schlüssel für fremde Programme kommen erst mit Bedarf.
+- **Entwicklermodus (ab 1.9):** Bequemlichkeit gegen Sicherheit, bewusst als Opt-in. Siehe THREAT_MODEL.md.
 - **Update-Signaturschlüssel in GitHub Actions:** bequem, aber wer das GitHub-Konto übernimmt, kann Updates signieren.
   Gegenmaßnahmen (ab 1.8.1): Der private Schlüssel `UPDATE_SIGNING_KEY` wird nur in **einem** eigenen Signier-Job
   verwendet. Dieser lädt den fertigen Installer als Artefakt, installiert nur ein per Hash gepinntes `cryptography` und

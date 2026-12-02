@@ -76,6 +76,18 @@ Ausgehende Verbindungen außerdem nur auf ausdrücklichen Klick (Updates, OpenTi
 - Wer die Zertifikats-Datei hat, kennt Name und Inhalt. Sie ist so vertraulich wie ein Papierzertifikat.
 - Ein Angreifer kann einen beliebigen Ausstellernamen eintragen. Schutz bietet nur der Abgleich der Aussteller-Adresse.
 
+## Entwicklermodus (ab 1.9)
+Im Entwicklermodus merkt sich die laufende App das Wallet- und/oder Node-Passwort, damit Schreibaktionen nicht jedes
+Mal danach fragen. Jedes Passwort wird vor dem Merken am echten Schlüssel geprüft. Es liegt **nur im Arbeitsspeicher**
+des App-Prozesses: nie auf der Festplatte, in `node.json`, Backups, Logs, Fehlermeldungen oder API-Antworten, und der
+Browser bekommt es nie zurück. Es gibt keine Zeitgrenze. Gelöscht wird es durch „Sperren“ oder durch Beenden der App.
+**Ehrliches Risiko:** Solange der Modus an ist, kann **jeder, der das offene App-Fenster bedienen kann**, ohne Passwort
+Transaktionen senden, Blöcke erzeugen, Token und Zertifikate ausstellen, die Wiederherstellungs-Wörter anzeigen und
+sogar das Passwort ändern. Malware mit Benutzerrechten (Risiko 5) kann das Passwort zudem aus dem Prozessspeicher
+lesen. Python kann Zeichenketten nicht sicher überschreiben, Kopien können bis zur Wiederverwendung des Speichers im
+RAM bleiben (auch nach „Sperren“). Deshalb: nur zum Entwickeln und Testen, nicht mit echten Werten, und vor dem
+Verlassen des Rechners sperren.
+
 ## Wiederherstellungs-Wörter
 - Sie sind ein vollwertiger Schlüssel. Wer sie sieht, kann alle abgeleiteten Schlüssel nutzen. Sie werden nie im
   Klartext gespeichert (nur im verschlüsselten Wallet) und nur nach Passworteingabe angezeigt. Beim Ersteller sind
