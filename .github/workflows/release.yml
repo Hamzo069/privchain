@@ -59,6 +59,25 @@ jobs:
           if (-not (Test-Path dist\PrivChain\_internal\privchain\static\app.js)) { exit 1 }
           $p = Start-Process -FilePath dist\PrivChain\PrivChain.exe -ArgumentList "--selftest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "frozen selftest failed: $($p.ExitCode)"; exit 1 }
+      - name: Bundle Tor (only if signed by the Tor Browser Developers key)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=https://dist.torproject.org/torbrowser
+          VER=$(curl -fsSL "$BASE/" | grep -oE 'href="[0-9]+\.[0-9]+(\.[0-9]+)*/"' | grep -oE '[0-9]+(\.[0-9]+)+' | sort -V | tail -1)
+          F="tor-expert-bundle-windows-x86_64-$VER.tar.gz"
+          echo "Tor Expert Bundle $VER"
+          curl -fsSLO "$BASE/$VER/$F"
+          curl -fsSLO "$BASE/$VER/$F.asc"
+          # official key: https://support.torproject.org/tbb/how-to-verify-signature/
+          gpg --batch --auto-key-locate nodefault,wkd --locate-keys torbrowser@torproject.org
+          gpg --batch --status-fd 1 --verify "$F.asc" "$F" | tee gpg.out
+          grep -q "VALIDSIG .*EF6E286DDA85EA2A4BA7DE684E2C6E8793298290" gpg.out
+          mkdir torx
+          tar -xzf "$F" -C torx
+          mkdir -p dist/PrivChain/tor
+          cp -r torx/tor/* dist/PrivChain/tor/
+          dist/PrivChain/tor/tor.exe --version
       - name: Build installer
         shell: pwsh
         run: |

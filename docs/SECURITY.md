@@ -70,6 +70,7 @@
 | `cryptography` ≥ 44 | Ed25519, AES-GCM, Argon2id | Python Cryptographic Authority, OpenSSL-Backend, aktiv gepflegt, regelmäßig geprüft |
 | `opentimestamps` ≥ 0.4.5 | Bitcoin-Verankerung (Referenzbibliothek des OTS-Protokolls, LGPL-3.0) | bringt `python-bitcoinlib` (nur Datenstrukturen, kein Wallet) und `pycryptodomex` (RIPEMD-160/Keccak für OTS-Operationen) mit. Netzwerkzugriff nur auf Nutzeraktion, nur zu fest eingebauten Kalendern. |
 | `mnemonic` ≥ 0.21 | BIP-39-Wörter und Seed (Trezor-Referenzimplementierung, MIT) | reine Python-Bibliothek mit offiziellen Wortlisten. Die Schlüsselableitung (SLIP-0010) liegt in `crypto.py` und ist gegen die offiziellen Testvektoren geprüft. |
+| Tor (Expert Bundle, nur Windows-Installer) | Onion-Services und SOCKS für das P2P-Netzwerk | wird beim Build vom Tor-Projekt geladen und **nur eingebaut, wenn die PGP-Signatur vom Tor-Browser-Entwicklerschlüssel `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290` stammt**. Sonst bricht der Build ab. Unter Linux wird das System-`tor` genutzt. |
 | `pywebview` (nur Desktop-App) | natives Fenster über Microsoft WebView2 | verbreitet, BSD-Lizenz. Lädt keine externen Inhalte, die App zeigt nur die lokale Seite. |
 | `pyinstaller`, Inno Setup (nur Build) | .exe und Installer | laufen nur in GitHub Actions, nicht auf deinem PC |
 | Standardbibliothek | sqlite3, http.server, json, hashlib, secrets, argparse | keine Fremdabhängigkeit |
@@ -86,6 +87,7 @@ Empfehlung: `cryptography` regelmäßig aktualisieren (`pip install -U cryptogra
 |---|---|---|
 | Unit | Signaturen, Verschlüsselung, falsche Passwörter, KDF-Limits, Key-Redaction | `tests/test_crypto_wallet.py` |
 | Unit | Serialisierung, Merkle-Eigenschaften, Tx-Validierung und -Manipulation | `tests/test_chain.py` |
+| Netzwerk | zwei echte Nodes über loopback: Beitreten, Blöcke, Token in beide Richtungen, Weiterleitung von Transaktionen, fremde Kette, manipulierter Block, Peer-Verwaltung, Größen- und Mempool-Limits, Abbrechen; SOCKS5-Protokoll; **in CI zwei Nodes über das echte Tor-Netzwerk** | `tests/test_network.py` |
 | Zertifikate | kein Klartext in der Kette, Zufallswert, veränderter Inhalt, falsche Aussteller-Adresse, Widerruf nur durch Aussteller, doppelter Widerruf, doppelte Ausstellung, Dateinamen ohne Path Traversal, Backup, CLI-Exitcodes | `tests/test_certs.py`, `tests/test_app.py`, `tests/test_explorer_cli.py` |
 | Auto-Backup | Zeitplan, Aufräumen auf 10, fremde Ordner bleiben, fehlender Zielordner, kein Ziel innerhalb des Datenordners | `tests/test_autobackup.py`, `tests/test_app.py` |
 | Token | Regeln (Überziehen, fremdes Guthaben, doppelte Kürzel, unbekannter Token), Wechselgeld, Mehrfachquellen, Doppelausgabe im Mempool, **korrekt signierter Block mit ungedeckter Überweisung**, API, CLI | `tests/test_tokens.py`, `tests/test_app.py`, `tests/test_explorer_cli.py` |

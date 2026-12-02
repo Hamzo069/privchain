@@ -92,8 +92,16 @@ eines einzelnen Blocks schützt dann nur noch die Hash-Verkettung. Ein komplett 
 wird nur durch ein externes Backup oder (später) andere Nodes erkannt. Für ein späteres Netzwerk geeignet:
 Multi-Authority-PoA mit Rotation, danach BFT (z. B. Tendermint-artig). PoS ergibt erst mit einem Token Sinn.
 
-## Netzwerk (vorbereitet, nicht implementiert)
-Getrennte Konsens-, Validierungs- und Speicherschichten bedeuten: Ein Netzwerkmodul muss nur Blöcke und
-Transaktionen übertragen und über `Blockchain.submit` bzw. `validate_block` einspeisen. Geplant sind
-verschlüsselte Verbindungen (Noise-Protokoll oder TLS 1.3 mit Node-Schlüsseln), optional Tor/I2P und kein zentraler
-Bootstrap-Server (manuelle Peer-Liste). Dafür gibt es bewusst noch keinen Platzhaltercode.
+## Netzwerk (ab 1.8)
+| Modul | Aufgabe |
+|---|---|
+| `p2p.py` | Protokoll (HTTP/1.1 + JSON: `/p2p/info`, `/p2p/blocks?from=N`, `POST /p2p/tx`), Server, SOCKS5-Client, `sync`, `join` |
+| `tor.py` | eigener Tor-Prozess: SOCKS-Port für ausgehende Verbindungen, Onion-Service (Port 7777 → lokaler P2P-Server) |
+| `network.py` | Lebenszyklus in der App, Abgleich mit allen Peers jede Minute |
+
+Ablauf eines Abgleichs: `info` → Genesis mit dem gepinnten Hash vergleichen → fehlende Blöcke in Paketen zu 50 holen →
+jeder Block über `Blockchain.accept_block`, also exakt dieselbe `validate_block`-Prüfung wie lokal (inkl. Ledger) →
+eigene ausstehende Transaktionen an den Peer senden. Netzwerk-I/O läuft ohne die Schreibsperre, nur das Anhängen hält sie.
+Es gibt keinen zentralen Server, Peers werden manuell eingetragen. Bei nur einer Authority sind Forks ausgeschlossen,
+solange der Ersteller nicht zwei verschiedene Blöcke gleicher Höhe signiert. Dann bleibt jeder Node bei dem,
+den er zuerst gesehen hat, und meldet den Konflikt.

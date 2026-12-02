@@ -116,6 +116,9 @@ class SQLiteStorage:
     def has_tx(self, tx_id: str) -> bool:
         return self.get_tx(tx_id) is not None
 
+    def tx_ids(self) -> set[str]:
+        return {r[0] for r in self.db.execute("SELECT id FROM txs")}
+
     def tx_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM txs").fetchone()[0]
 

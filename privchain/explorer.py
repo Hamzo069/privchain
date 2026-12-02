@@ -13,12 +13,13 @@ import hmac
 import json
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, anchor, certs, node, report, tokens, updater
+from . import __version__, anchor, certs, node, p2p, report, tokens, updater
 from . import tx as txm
 from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
@@ -34,7 +35,7 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BODY = 64 * 1024
 USER_ERRORS = (ValidationError, WalletError, CryptoError, StorageError, txm.TxError,
-               updater.UpdateError, anchor.AnchorError, LedgerError, FileExistsError)
+               updater.UpdateError, anchor.AnchorError, LedgerError, p2p.PeerError, FileExistsError)
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -75,11 +76,18 @@ def anchor_info(dd: DataDir, file_sha256: str) -> dict | None:
 
 
 class Api:
-    def __init__(self, data_dir: DataDir):
-        self.dd = data_dir
+    def __init__(self, data_dir: DataDir, network=None):
+        self.dd, self.network = data_dir, network
 
     def _store(self):
         return SQLiteStorage(self.dd.db, readonly=True)
+
+    def _network_summary(self) -> dict:
+        if not self.network or self.network.state == "off":
+            return {"mode": "local-only", "peers": 0, "nodes": 1}
+        peers = self.network.status()["peers"]
+        return {"mode": "tor" if self.network.use_tor else "local-test", "state": self.network.state,
+                "peers": len(peers), "nodes": 1 + sum(1 for p in peers if p.get("ok"))}
 
     def handle(self, path: str, query: dict):
         """Returns (status, payload)."""
@@ -100,8 +108,8 @@ class Api:
                     "genesis_pinned": self.dd.config().get("genesis_hash"),
                     "latest": block_summary(latest) if latest else None,
                     "consensus": "Proof of Authority (single local authority)",
-                    "network": {"mode": "local-only", "peers": 0, "nodes": 1,
-                                "note": "P2P networking is not implemented in v1"},
+                    "network": self._network_summary(),
+                    "authority": self.dd.node_key.exists(),
                     "database": {"engine": "SQLite", "schema_version": s.schema_version(),
                                  "size_bytes": s.size_bytes(), "integrity": s.integrity_check()},
                     "tx_types": txm.registered_types(),
@@ -147,15 +155,22 @@ class WriteApi:
     """Mutating actions for the desktop app. All calls are serialized by one lock."""
 
     def __init__(self, data_dir: DataDir, backup_root: Path, on_install=None, export_dir: Path | None = None,
-                 open_folder=None):
+                 open_folder=None, network=None):
         self.dd, self.backup_root, self.on_install = data_dir, Path(backup_root), on_install
         self.export_dir = Path(export_dir) if export_dir else self.backup_root.parent / "Nachweise"
         self.open_folder = open_folder
         self.anchors = anchor.AnchorStore(data_dir.ots)
         self.lock = threading.Lock()
         self._pending_update = None
+        self.network = network  # set by the app; None = networking unavailable
 
     def handle(self, path: str, body: dict):
+        # network actions can take a minute over Tor and lock internally only while writing
+        unlocked = {"/api/net/status": self.net_status, "/api/net/enable": self.net_enable,
+                    "/api/net/peer": self.net_peer, "/api/net/sync": self.net_sync, "/api/join": self.join,
+                    "/api/join/cancel": self.join_cancel}.get(path)
+        if unlocked:
+            return self._call(unlocked, body)
         with self.lock:
             fn = {"/api/init": self.init, "/api/tx": self.add_tx, "/api/block": self.block,
                   "/api/decrypt": self.decrypt, "/api/notarize": self.notarize,
@@ -171,14 +186,16 @@ class WriteApi:
                   "/api/cert/verify": self.cert_verify, "/api/cert/issued": self.cert_issued,
                   "/api/settings": self.settings, "/api/update/check": self.update_check,
                   "/api/update/install": self.update_install}.get(path)
-            if fn is None:
-                return 404, {"error": "not found"}
-            try:
-                return 200, fn(body)
-            except USER_ERRORS as e:
-                return 400, {"error": str(e)}
-            except OSError as e:  # network errors during update etc.
-                return 502, {"error": f"{type(e).__name__}: {e}"}
+            return self._call(fn, body) if fn else (404, {"error": "not found"})
+
+    @staticmethod
+    def _call(fn, body):
+        try:
+            return 200, fn(body)
+        except USER_ERRORS as e:
+            return 400, {"error": str(e)}
+        except OSError as e:  # network errors during update etc.
+            return 502, {"error": f"{type(e).__name__}: {e}"}
 
     def _store(self):
         if not self.dd.initialized:
@@ -308,6 +325,78 @@ class WriteApi:
         finally:
             s.close()
 
+    # -- network (called without self.lock) ------------------------------------------------
+    def _net(self):
+        if self.network is None:
+            raise ValidationError("networking is only available in the desktop app")
+        return self.network
+
+    def net_status(self, b):
+        return {**self._net().status(), "authority": self.dd.node_key.exists()}
+
+    def net_enable(self, b):
+        on = b.get("enabled")
+        if not isinstance(on, bool):
+            raise ValidationError("enabled must be true or false")
+        self.dd.update_config(network_enabled=on)
+        self._net().start() if on else self._net().stop()
+        return self.net_status(b)
+
+    def net_peer(self, b):
+        net, peers = self._net(), list(self.dd.config().get("peers", []))
+        if b.get("add"):
+            host, port, _ = p2p.parse_peer(b["add"])
+            addr = host if host.endswith(".onion") else f"{host}:{port}"
+            if addr in (net.onion, net.status()["local_address"]):
+                raise ValidationError("that is this node's own address")
+            if addr not in peers:
+                if len(peers) >= 20:
+                    raise ValidationError("at most 20 peers")
+                peers.append(addr)
+        if b.get("remove"):
+            peers = [p for p in peers if p != b["remove"]]
+        self.dd.update_config(peers=peers)
+        return self.net_status(b)
+
+    def net_sync(self, b):
+        self._net().wait_ready(5)
+        self._net().sync_all()
+        return self.net_status(b)
+
+    def join(self, b):
+        """Join an existing chain: replicate it from a peer and create a fresh wallet."""
+        net, pw = self._net(), _str(b, "wallet_password")
+        if len(pw) < 8:
+            raise WalletError("password must have at least 8 characters")
+        if self.dd.initialized:
+            raise ValidationError("this node already has a chain")
+        self.dd.update_config(network_enabled=True)
+        net.start()
+        net.wait_ready()
+        peer = net.peer(_str(b, "peer"))
+        with self.lock:
+            genesis = p2p.join(self.dd, peer)
+            words = new_words()
+            Wallet.create(self.dd.user_wallet, pw, words=words)
+            self.dd.update_config(recovery_words=True)
+        try:
+            synced = p2p.sync(self.dd, self.lock, peer)
+        except p2p.PeerError as e:
+            synced = {"error": str(e)}
+        return {"genesis": genesis, "words": words, "sync": synced}
+
+    def join_cancel(self, b):
+        """Genesis did not match: set the just-joined chain aside (renamed, never deleted)."""
+        if self.dd.node_key.exists():
+            raise ValidationError("this node created its own chain – nothing to cancel")
+        self._net().stop()
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        with self.lock:
+            for f in (self.dd.db, self.dd.user_wallet, self.dd.config_path):
+                if f.exists():
+                    f.replace(f.with_name(f"{f.name}.rejected-{stamp}"))
+        return {"cancelled": True}
+
     # -- certificates ---------------------------------------------------------------
     def cert_issue(self, b):
         wallet, s = self._wallet_and_store(b)
@@ -374,6 +463,9 @@ class WriteApi:
         return {"folder": str(self.export_dir)}
 
     def block(self, b):
+        if not self.dd.node_key.exists():
+            raise ValidationError("only the creator of this blockchain produces blocks – your transactions are "
+                                  "sent to the network and included there")
         authority = Wallet.load(self.dd.node_key, _str(b, "node_password")).first_key()
         s = self._store()
         try:
@@ -555,5 +647,6 @@ def make_server(data_dir: DataDir, host: str = "127.0.0.1", port: int = 8765,
     if write is not None and (not token or len(token) < 32):
         raise ValueError("write access needs a strong session token")
     srv = ThreadingHTTPServer((host, port), None)
-    srv.RequestHandlerClass = make_handler(Api(data_dir), srv.server_address[1], write, token)
+    srv.RequestHandlerClass = make_handler(Api(data_dir, write.network if write else None),
+                                           srv.server_address[1], write, token)
     return srv

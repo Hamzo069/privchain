@@ -7,17 +7,18 @@
 4. Unverknüpfbarkeit von Transaktionen und Identität (Pseudonymität)
 5. Verfügbarkeit der lokalen Daten (Backup)
 
-## Systemgrenze v1
-Ein Rechner, ein Node, kein Netzwerk. Der Explorer lauscht nur auf 127.0.0.1.
-Die Software baut **keine einzige ausgehende Verbindung** auf.
+## Systemgrenze
+Ohne aktiviertes Netzwerk: ein Rechner, ein Node, keine Verbindungen. Der Explorer lauscht nur auf 127.0.0.1.
+Mit aktiviertem Netzwerk (ab 1.8, Opt-in): Verbindungen zu Peers **ausschließlich über Tor-Onion-Services**.
+Ausgehende Verbindungen außerdem nur auf ausdrücklichen Klick (Updates, OpenTimestamps, Bitcoin-Prüfung).
 
 ## Angreifer und Bewertung
 
 | # | Angreifer / Risiko | v1-Status | Maßnahme / Grenze |
 |---|---|---|---|
-| 1 | Netzwerkbeobachter | entfällt | kein Netzwerkverkehr. Explorer nur auf loopback. |
-| 2 | Betreiber anderer Nodes | entfällt | keine anderen Nodes. Ab Phase 5: Validierung jedes empfangenen Blocks, keine Vertrauensannahmen. |
-| 3 | Zugriff auf Netzwerkverkehr | entfällt (lokal) | Explorer: Host-Header-Prüfung gegen DNS-Rebinding, strikte CSP, nur lesend. Lokaler HTTP-Verkehr ist unverschlüsselt (loopback). |
+| 1 | Netzwerkbeobachter | geschützt | Peer-Verkehr läuft nur über Tor (Ende-zu-Ende-verschlüsselt, Onion-Adressen statt IPs). Ein Beobachter sieht nur, *dass* Tor genutzt wird. |
+| 2 | Betreiber anderer Nodes | geschützt (Integrität) / teilweise (Verfügbarkeit) | Jeder empfangene Block wird vollständig geprüft (Signatur des Erstellers, Hash-Kette, Kontostände, Zertifikatsregeln), ein böser Peer kann nichts Ungültiges einschleusen. Er kann Blöcke **zurückhalten**. Er sieht, welche Transaktionen ein Node ihm schickt, aber nicht dessen IP. Er kennt die Blockchain-Inhalte, die ohnehin öffentlich für alle Teilnehmer sind. |
+| 3 | Zugriff auf Netzwerkverkehr | geschützt | Tor verschlüsselt, die Onion-Adresse authentifiziert die Gegenstelle (kein MITM ohne den privaten Onion-Schlüssel). Explorer: Host-Header-Prüfung, strikte CSP. Lokaler P2P-Server nur auf loopback. |
 | 4 | Zugriff auf die lokale Datenbank | **teilweise** | **Lesen:** Klartext-Payloads, Zeitstempel und Public Keys sind sichtbar. Verschlüsselte Payloads nicht. **Schreiben:** jede Änderung wird von `validate` erkannt. Ein kompletter Austausch der Kette wird durch den gepinnten Genesis-Hash erkannt. |
 | 5 | Malware auf dem PC | **nicht abgedeckt** | Malware mit Benutzerrechten kann Tastatureingaben (Passwörter) mitlesen und dann Schlüssel nutzen. Keine Software auf demselben Konto kann das verhindern. Gegenmaßnahmen: aktuelles System, separates Benutzerkonto, künftig Hardware-Wallet-Anbindung. |
 | 6 | Kompromittierte Wallet-Datei | gut geschützt | Argon2id (64 MiB, t=3) + AES-256-GCM. Auch Adressen und Labels sind verschlüsselt. Schutz hängt an der Passwortstärke (min. 8 Zeichen erzwungen, lange Passphrase empfohlen). |
@@ -27,6 +28,19 @@ Die Software baut **keine einzige ausgehende Verbindung** auf.
 | 10 | Manipulation von Blockchain-Daten | geschützt | Hash-Kette, Merkle Root, Ed25519-Signaturen, Genesis-Pin. Getestet in `tests/test_chain.py`. |
 | 11 | Kompromittierter Schlüssel | teilweise | **Nutzerschlüssel:** Einmal-Schlüssel begrenzen den Schaden auf eine Transaktion. **Authority-Schlüssel:** Angreifer kann neue Blöcke signieren. Abhilfe in v1: Passwort ändern und aus einem Backup prüfen. Echte Rotation und Widerruf brauchen Multi-Authority-Konsens (Phase 5). |
 | 12 | Supply Chain | minimiert | genau eine Laufzeitabhängigkeit (`cryptography`, PyCA, OpenSSL), dazu `pywebview` nur in der Desktop-App. Explorer ohne CDN, Fonts oder externe Skripte. Updates nur signiert und nach Zustimmung. **Grenze:** Wer das GitHub-Konto mit dem Signatur-Secret übernimmt, kann Updates signieren, deshalb 2FA. Siehe SECURITY.md. |
+
+## Netzwerk (ab 1.8)
+- **Rollen:** Nur der im Genesis-Block eingetragene Ersteller erzeugt Blöcke (PoA). Teilnehmer replizieren und leiten
+  eigene Transaktionen weiter. Ein Teilnehmer kann keine Blöcke fälschen. Der Ersteller kann Transaktionen ignorieren
+  (Zensur) und muss online sein, damit Transaktionen bestätigt werden. Abhilfe: mehrere Authorities (Nr. 2).
+- **Erstkontakt (Trust on first use):** Beim Beitreten wird der Genesis-Hash angezeigt und muss außerhalb der App
+  verglichen werden. Danach ist er gepinnt, eine untergeschobene andere Kette wird bei jedem Abgleich erkannt.
+- **Onion-Adresse:** Sie ist an den Node gebunden (Schlüssel im Datenordner unter `tor/`), nicht an eine Person.
+  Wer sie kennt, kann die (öffentlichen) Blöcke abrufen und Transaktionen einreichen, nichts weiter.
+- **Missbrauch:** Größenlimits (Transaktion ≤ 32 KiB, Antworten ≤ 8 MiB), Mempool-Obergrenze (5000), nur gültige
+  Transaktionen werden angenommen.
+- **Grenze:** Zeitliche Muster (wann ein Node online ist, wann Transaktionen auftauchen) können Rückschlüsse erlauben.
+  Tor schützt die IP, nicht das Verhalten.
 
 ## Notarisierung
 - Gespeichert wird nur SHA-256 der Datei. Ohne die Datei lässt sich der Inhalt nicht ermitteln.

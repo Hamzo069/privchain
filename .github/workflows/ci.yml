@@ -13,8 +13,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Install Tor (for the real onion-service test)
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update -q && sudo apt-get install -y -q tor
       - run: pip install -e .
       - run: python -m unittest discover -s tests -t . -v
         env:
           # real OpenTimestamps calendars (only from CI, never from users' machines)
           PRIVCHAIN_NETWORK_TESTS: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}
+          PRIVCHAIN_TOR_TESTS: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}

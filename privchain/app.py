@@ -14,6 +14,7 @@ import webbrowser
 from pathlib import Path
 
 from .explorer import WriteApi, make_server
+from .network import Network
 from .node import DataDir
 from .storage import SQLiteStorage
 
@@ -67,6 +68,9 @@ def main() -> int:
     token = secrets.token_urlsafe(32)
     write = WriteApi(dd, home / "backups", on_install=run_installer_and_exit, export_dir=export_dir(),
                      open_folder=open_folder)
+    write.network = Network(dd, write.lock)
+    if dd.config().get("network_enabled"):
+        write.network.start()
     srv = make_server(dd, port=0, write=write, token=token)  # port 0: free random port
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=_backup_loop, args=(write,), daemon=True).start()
@@ -83,6 +87,7 @@ def main() -> int:
     else:
         webview.create_window("PrivChain", url, width=1200, height=850, min_size=(420, 500))
         webview.start(private_mode=True)  # no persistent browser profile / cookies
+    write.network.stop()
     srv.shutdown()
     return 0
 

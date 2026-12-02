@@ -113,6 +113,22 @@ class Blockchain:
         store.append_block(g)
         return cls(store)
 
+    @classmethod
+    def from_genesis(cls, store: SQLiteStorage, genesis: dict) -> "Blockchain":
+        """Start a replica of someone else's chain (joining a network)."""
+        if store.height() >= 0:
+            raise ValidationError("chain already initialized")
+        validate_block(genesis, None, consensus_from_genesis(genesis))
+        store.append_block(genesis)
+        return cls(store)
+
+    def accept_block(self, b: dict) -> None:
+        """Append a block received from a peer – after exactly the same full validation as everywhere else."""
+        prev = self.store.get_block(self.store.height())
+        validate_block(b, prev, consensus_from_genesis(self.genesis), seen_tx_ids=self.store.tx_ids(),
+                       ledger=Ledger.from_store(self.store))
+        self.store.append_block(b)
+
     @property
     def genesis(self) -> dict:
         g = self.store.get_block(0)

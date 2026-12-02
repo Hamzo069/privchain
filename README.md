@@ -1,4 +1,4 @@
-# PrivChain 1.7
+# PrivChain 1.8
 
 Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft vollständig lokal,
 ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
@@ -18,6 +18,7 @@ ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
 - **Nachweis als PDF:** einseitiger Bericht mit Fingerabdruck, Notarisierung, Bitcoin-Block und Prüfanleitung
 - **Wiederherstellungs-Wörter (BIP-39, 24 Wörter):** Schlüssel lassen sich ohne Wallet-Datei wiederherstellen
 - **Automatisches Backup:** täglich in einen Ordner deiner Wahl (z. B. USB-Stick), die neuesten 10 bleiben
+- **Netzwerk über Tor:** andere treten deiner Blockchain bei, erhalten deine Blöcke und schicken dir Transaktionen
 - **Zertifikate:** signierte, prüfbare und widerrufbare Bescheinigungen. In der Kette steht nur ein Fingerabdruck.
 - **Eigene Token (Lernwährung):** erstellen, empfangen, senden, Kontostände. Die Kette verhindert Überziehen und Doppelausgaben.
 
@@ -170,7 +171,7 @@ der die Datenbank hat.
 python -m unittest discover -s tests -t . -v
 ```
 
-89 Tests (plus zwei Netzwerktests gegen echte OpenTimestamps-Server und Bitcoin-Explorer, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
+97 Tests (plus Netzwerktests gegen echte OpenTimestamps-Server, Bitcoin-Explorer und das Tor-Netzwerk, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
 Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockkette,
 sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Kette, Backup/Restore,
 Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
@@ -203,6 +204,25 @@ verschlüsselte Wallets, Nachweise und `node.json` in einen neuen Ordner `privch
 Die neuesten 10 bleiben, ältere löscht die App. Gelöscht werden nur Ordner mit genau diesem Namensmuster.
 Ist der Ordner nicht erreichbar (z. B. USB-Stick nicht eingesteckt), zeigt die App den Hinweis und versucht es
 stündlich erneut. Wiederherstellen wie gehabt mit `privchain restore <backup-ordner>`.
+
+## Netzwerk
+
+Standardmäßig aus. Einschalten unter **Netzwerk → Netzwerk aktivieren (über Tor)**. Beim ersten Start verbindet sich
+die App 1–3 Minuten mit dem Tor-Netzwerk und zeigt dann **deine Adresse** (`….onion`).
+
+- **Du bist Ersteller** (du hast die Kette angelegt): Gib deine `.onion`-Adresse an Leute, die beitreten sollen. Nur
+  dein Node erzeugt Blöcke. Transaktionen der Teilnehmer kommen bei dir an und landen im nächsten Block, den du erzeugst.
+- **Beitreten:** Bei der Einrichtung „einer bestehenden Blockchain beitreten“ → `.onion`-Adresse und Wallet-Passwort.
+  Danach erscheint der **Genesis-Hash**: Vergleiche ihn mit dem Ersteller, z. B. am Telefon. Stimmt er nicht → „abbrechen“.
+- Die App gleicht jede Minute mit allen eingetragenen Peers ab, „Jetzt abgleichen“ sofort.
+- Keine Portfreigabe, kein Server, keine Kosten. Niemand erfährt die IP-Adresse des anderen.
+
+**Ausprobieren mit zwei Nodes auf einem PC** (PowerShell): Starte eine zweite App mit eigenem Datenordner:
+```powershell
+$env:PRIVCHAIN_HOME = "$env:LOCALAPPDATA\PrivChain-Test"; & "$env:LOCALAPPDATA\Programs\PrivChain\PrivChain.exe"
+```
+Im zweiten Fenster „beitreten“ und die `.onion`-Adresse der ersten App eintragen. Ohne Tor geht es auch mit der
+**Test-Adresse** (`127.0.0.1:…`), die unter Netzwerk angezeigt wird.
 
 ## Zertifikate
 
@@ -277,6 +297,6 @@ Erweitern:
 | 3 Wallet | ✅ Grundfunktionen (Schlüssel, Adressen, Signaturen, verschlüsselte Speicherung, Backup). Offen: Kontostände (erst mit Token-Typ sinnvoll), Mnemonic-Recovery |
 | 4 API | ✅ Lese-API. Schreib-API nur für die Desktop-App (Sitzungs-Token, ein Vorgang gleichzeitig). Offen: dauerhafte API-Schlüssel für fremde Programme |
 | Desktop-App + Updates | ✅ Windows-Installer, eigenes Fenster, signierte Opt-in-Updates über GitHub Releases |
-| 5 Netzwerk | ⏳ nicht implementiert. Konsens und Speicher sind dafür schon getrennt. |
+| 5 Netzwerk | ✅ ab 1.8: Tor-Onion-Services, Beitreten, Abgleich, Weiterleitung von Transaktionen. Offen: mehrere Authorities |
 | 6 Privacy | ⏳ Analyse in THREAT_MODEL.md. Offen: Tor/I2P-Transport, Confidential Transactions, ZK-Proofs |
 | 7 Token, Smart Contracts, Identitäten, Plugins | ⏳ nicht implementiert |

@@ -97,6 +97,27 @@ function setupPage() {
       wordsPage(r.words, "Blockchain erstellt");
       return "";
     }),
+    el("h2", {}, "… oder einer bestehenden Blockchain beitreten"),
+    el("p", {}, "Wenn jemand dir die .onion-Adresse seines PrivChain-Nodes gegeben hat. Die Verbindung läuft über Tor – " +
+      "der erste Start kann 1–3 Minuten dauern."),
+    form([
+      { name: "peer", type: "text", label: "Adresse des Nodes (…onion oder 127.0.0.1:Port für einen Test-Node auf diesem PC)", required: true },
+      { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, min: 8 },
+      { name: "wallet_password2", type: "password", label: "Wallet-Passwort wiederholen", required: true },
+    ], "Beitreten", async (v, f) => {
+      if (v.wallet_password !== v.wallet_password2) throw new Error("Die Passwörter stimmen nicht überein.");
+      const r = await post("join", { peer: v.peer.trim(), wallet_password: v.wallet_password });
+      clearPasswords(f);
+      const go = el("button", { class: "primary" }, "Genesis-Hash stimmt – weiter");
+      go.addEventListener("click", () => wordsPage(r.words, "Beigetreten"));
+      const no = el("button", {}, "Stimmt nicht – abbrechen");
+      no.addEventListener("click", async () => { await post("join/cancel"); setupPage(); });
+      view.replaceChildren(el("h1", {}, "Fast geschafft – bitte vergleichen"),
+        msg(false, "Vergleiche diesen Genesis-Hash mit dem Ersteller der Blockchain (z. B. am Telefon). Stimmt er nicht überein, " +
+          "bist du mit einer falschen Blockchain verbunden – dann nicht weitermachen."),
+        el("p", { class: "mono" }, r.genesis), el("div", { class: "actions" }, go, no));
+      return "";
+    }),
   );
 }
 
@@ -289,6 +310,54 @@ async function certsPage() {
   );
 }
 
+// --- Network --------------------------------------------------------------------------------
+let netTimer = null;
+async function networkPage() {
+  clearTimeout(netTimer);
+  const st = await post("net/status");
+  const toggle = el("input", { type: "checkbox" });
+  toggle.checked = st.enabled;
+  const out = el("div");
+  toggle.addEventListener("change", async () => {
+    toggle.disabled = true;
+    try { await post("net/enable", { enabled: toggle.checked }); await networkPage(); }
+    catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); toggle.disabled = false; }
+  });
+  const state = { off: "aus", starting: "⏳ verbinde mit dem Tor-Netzwerk … (1–3 Minuten)", ready: "✓ verbunden", error: "✗ Fehler" }[st.state] || st.state;
+  const peers = el("table", {}, el("tr", {}, el("th", {}, "Peer"), el("th", {}, "Letzter Abgleich"), el("th", {}, "")));
+  for (const p of st.peers) {
+    const info = p.time === undefined ? "noch nicht" : p.ok
+      ? time(p.time) + " · ✓ Höhe " + p.peer_height + " · " + p.received + " Blöcke empfangen, " + p.sent + " Tx gesendet"
+      : time(p.time) + " · ✗ " + p.error;
+    peers.append(el("tr", {}, el("td", { class: "mono" }, short(p.address)), el("td", {}, info),
+      el("td", {}, actionButton("Entfernen", false, out, async () => { await post("net/peer", { remove: p.address }); networkPage(); }))));
+  }
+  const parts = [
+    el("h1", {}, "Netzwerk"),
+    el("p", {}, st.authority
+      ? "Du bist Ersteller dieser Blockchain: Nur dein Node erzeugt Blöcke. Gib deine .onion-Adresse an Leute, die beitreten sollen."
+      : "Du bist Teilnehmer: Du erhältst die Blöcke des Erstellers und schickst ihm deine Transaktionen."),
+    el("label", { class: "row" }, toggle, "Netzwerk aktivieren (über Tor)"),
+    el("p", { class: "hint" }, "Verbindungen laufen ausschließlich über Tor: verschlüsselt, ohne dass jemand deine IP-Adresse erfährt, ohne Router-Einstellungen. " +
+      "Jeder empfangene Block wird vollständig geprüft. Aus = keine einzige Verbindung."),
+    out,
+  ];
+  if (st.enabled) {
+    parts.push(kv([
+      ["Status", st.state === "error" ? "✗ " + st.error : state],
+      ["Deine Adresse", st.onion ? el("span", { class: "mono select" }, st.onion) : "–"],
+      ["Test-Adresse (nur dieser PC)", st.local_address ? el("span", { class: "mono select" }, st.local_address) : "–"],
+    ]));
+    parts.push(el("h2", {}, "Peers"), st.peers.length ? el("div", { class: "wrap" }, peers) : el("p", {}, "Noch keine."),
+      form([{ name: "add", type: "text", label: "Peer hinzufügen (…onion)", required: true }], "Hinzufügen", async (v) => {
+        await post("net/peer", { add: v.add.trim() }); setTimeout(networkPage, 300); return "Hinzugefügt.";
+      }),
+      el("div", { class: "actions" }, actionButton("Jetzt abgleichen", true, out, async () => { await post("net/sync"); await networkPage(); })));
+    if (st.state === "starting") netTimer = setTimeout(() => { if (location.hash === "#/network") networkPage(); }, 3000);
+  }
+  view.replaceChildren(...parts);
+}
+
 async function addressPage(addr) {
   const r = await api("address/" + addr);
   view.replaceChildren(el("h1", {}, "Adresse"), el("p", { class: "mono" }, r.address),
@@ -318,6 +387,13 @@ function newTxPage() {
 
 async function newBlockPage() {
   const s = await api("status");
+  if (!s.authority) {
+    view.replaceChildren(el("h1", {}, "Block erzeugen"),
+      el("p", {}, "Blöcke erzeugt nur der Ersteller dieser Blockchain. Deine Transaktionen (" + s.pending + " ausstehend) werden " +
+        "beim nächsten Abgleich an das Netzwerk geschickt und dort in einen Block aufgenommen."),
+      link("#/network", "Zum Netzwerk →", ""));
+    return;
+  }
   view.replaceChildren(
     el("h1", {}, "Block erzeugen"),
     el("p", {}, s.pending + " Transaktion(en) warten. Der Block wird mit dem Node-Schlüssel signiert."),
@@ -626,7 +702,8 @@ async function dashboard() {
       card("Transaktionen", String(s.transactions)),
       card("Ausstehend (Mempool)", String(s.pending)),
       card("Integrität", integrity, true),
-      card("Netzwerk", s.network.mode + " · " + s.network.nodes + " Node", true),
+      card("Netzwerk", { "local-only": "nur lokal", tor: "Tor", "local-test": "Test (lokal)" }[s.network.mode] + " · " +
+        s.network.nodes + (s.network.nodes === 1 ? " Node" : " Nodes"), true),
       card("Datenbank", s.database.engine + " v" + s.database.schema_version + " · " + bytes(s.database.size_bytes) +
         " · " + s.database.integrity, true),
       card("Konsens", s.consensus, true)),
@@ -731,6 +808,7 @@ async function route() {
     else if (parts[0] === "files") await filesPage();
     else if (parts[0] === "tokens") await tokensPage();
     else if (APP && parts[0] === "certs") await certsPage();
+    else if (APP && parts[0] === "network") await networkPage();
     else if (parts[0] === "address" && parts[1]) await addressPage(parts[1]);
     else if (APP && parts[0] === "new-tx") newTxPage();
     else if (APP && parts[0] === "new-block") await newBlockPage();
