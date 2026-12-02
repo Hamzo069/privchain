@@ -91,4 +91,6 @@ class Tor:
                 self.proc.wait(5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        if self.proc and self.proc.stdout:
+            self.proc.stdout.close()
         self.proc = None
