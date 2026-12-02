@@ -1,9 +1,10 @@
 # PrivChain 1.8
 
-Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft vollständig lokal,
-ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
+Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft lokal auf deinem PC, ohne
+Kryptowährung, Telemetrie oder Cloud-Dienste. Ins Internet geht sie nur, wenn du es ausdrücklich erlaubst
+(siehe [Sicherheit und Privatsphäre](#sicherheit-und-privatsphäre)). Was sich je Version geändert hat: [CHANGELOG.md](CHANGELOG.md).
 
-**Was Version 1.0 kann (alles implementiert und getestet):**
+**Was PrivChain kann (alles implementiert und getestet):**
 
 - Genesis-Block, Blöcke, signierte Transaktionen, Merkle Trees, Hash-Verkettung
 - Proof-of-Authority-Konsens (der lokale Node-Schlüssel signiert jeden Block, kein energieintensives PoW)
@@ -22,8 +23,9 @@ ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
 - **Zertifikate:** signierte, prüfbare und widerrufbare Bescheinigungen. In der Kette steht nur ein Fingerabdruck.
 - **Eigene Token (Lernwährung):** erstellen, empfangen, senden, Kontostände. Die Kette verhindert Überziehen und Doppelausgaben.
 
-**Noch nicht implementiert** (bewusst, siehe [Roadmap](#roadmap)): P2P-Netzwerk, schreibende REST-API,
-Token/Kontostände, Smart Contracts, Plugin-Loader, Zero-Knowledge-Proofs.
+**Noch nicht implementiert** (bewusst, siehe [Roadmap](#roadmap)): mehrere Block-Ersteller (Authorities),
+schreibende REST-API für fremde Programme, Wiederherstellen eines Backups in der App, Smart Contracts,
+Plugin-Loader, Zero-Knowledge-Proofs.
 
 ---
 
@@ -60,6 +62,8 @@ Einmalig:
 1. `python tools/make_update_key.py` auf deinem PC ausführen. Den privaten Schlüssel als GitHub-Secret
    `UPDATE_SIGNING_KEY` speichern (Repository → Settings → Secrets and variables → Actions) und zusätzlich im
    Passwortmanager. **Geht er verloren, bekommen installierte Apps keine automatischen Updates mehr.**
+   Den öffentlichen Schlüssel als `UPDATE_PUBKEY` in `privchain/updater.py` eintragen und committen (ab 1.8.1).
+   Der private Schlüssel wird nur in einem eigenen Signier-Job verwendet, der den fertigen Installer signiert.
 2. Auf dem GitHub-Konto Zwei-Faktor-Anmeldung aktivieren. Wer das Konto übernimmt, kann Updates signieren.
 
 Pro Release: Version in `pyproject.toml` **und** `privchain/__init__.py` erhöhen (z. B. 1.1.0 → 1.2.0) und auf
@@ -71,7 +75,10 @@ Versionsänderung lösen kein Release aus. Manuell: Actions → release → „R
 
 - Windows 11 (oder Linux/macOS)
 - Python **3.11 oder neuer** (`py --version` in PowerShell). Download: python.org, beim Setup „Add to PATH“ anhaken.
-- Einzige Abhängigkeit: [`cryptography`](https://cryptography.io) ≥ 44 (OpenSSL-basiert, wird automatisch installiert)
+- Abhängigkeiten (werden automatisch installiert): [`cryptography`](https://cryptography.io) ≥ 44 (OpenSSL-basiert),
+  `opentimestamps` (Bitcoin-Verankerung), `mnemonic` (Wiederherstellungs-Wörter). Für die Desktop-App aus dem
+  Quellcode zusätzlich `pywebview`. Für das Netzwerk brauchst du `tor` (im Windows-Installer schon enthalten,
+  unter Linux das System-Paket `tor`). Details: [docs/SECURITY.md](docs/SECURITY.md#dependency-audit).
 
 ## Installation (Windows PowerShell)
 
@@ -115,7 +122,7 @@ Statt `privchain` geht immer auch `python -m privchain`.
 | `privchain block show <höhe\|hash>` | Block als JSON |
 | `privchain validate` | Kette + Datenbank prüfen (Exit-Code 0 = gültig, 2 = ungültig) |
 | `privchain tamper-demo` | manipuliert eine **Kopie** der Kette und zeigt die Erkennung |
-| `privchain backup [ziel]` | Kette + verschlüsselte Wallets + node.json sichern |
+| `privchain backup [ziel]` | Kette, verschlüsselte Wallets, node.json, Nachweise und Zertifikate sichern ([was genau](#backup-und-wiederherstellung)) |
 | `privchain restore <ordner>` | Backup prüfen und nur bei Gültigkeit wiederherstellen |
 | `privchain wallet list` / `new-address` / `change-password [--node]` | Wallet-Verwaltung |
 | `privchain explorer [--port 8765]` | Web-Explorer, nur auf 127.0.0.1, nur lesend |
@@ -139,7 +146,9 @@ Inhalt des Datenverzeichnisses:
 | `chain.db` | Blockchain (SQLite) | Integrität durch Hashes und Signaturen |
 | `node.wallet` | Authority-Schlüssel (signiert Blöcke) | Argon2id + AES-256-GCM |
 | `user.wallet` | deine Transaktionsschlüssel | Argon2id + AES-256-GCM, **auch Adressen verschlüsselt** |
-| `node.json` | gepinnter Genesis-Hash | erkennt eine komplett ausgetauschte Kette |
+| `node.json` | gepinnter Genesis-Hash, Einstellungen, Peers | erkennt eine komplett ausgetauschte Kette |
+| `ots/`, `certs/` | Bitcoin-Nachweise, Zufallswerte deiner Zertifikate | nicht geheim, aber nötig zum Prüfen bzw. Widerrufen |
+| `tor/` | Schlüssel deiner `.onion`-Adresse | Dateirechte des Benutzerkontos |
 
 ## Architektur (Kurzfassung)
 
@@ -160,7 +169,17 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): Angreifer, Schutzziele, **Grenzen der Anonymität**
 - [docs/SECURITY.md](docs/SECURITY.md): Sicherheitsarchitektur, Checkliste, Dependency-Audit, Testkonzept
 
-Kurz: Keine Telemetrie, keine Logs von Anfragen, keine externen Verbindungen. Private Schlüssel liegen
+Kurz: Keine Telemetrie, keine Logs von Anfragen, **keine Verbindung ohne deine ausdrückliche Zustimmung**.
+Ins Internet geht PrivChain nur in diesen Fällen, jeweils erst nach Einwilligung bzw. Klick:
+
+| Wofür | Wohin | Wann |
+|---|---|---|
+| Updates | GitHub (api.github.com, github.com) | nur wenn du beim ersten Start zugestimmt hast |
+| Bitcoin-Verankerung | drei OpenTimestamps-Kalender | nur auf Klick „Mit Bitcoin verankern“ / „Nachweis aktualisieren“ |
+| Bitcoin-Prüfung | blockstream.info und mempool.space | nur auf Klick „Mit Bitcoin prüfen“ |
+| Netzwerk | Tor-Netzwerk (Peers nur als `.onion`) | nur wenn du **Netzwerk aktivieren** einschaltest |
+
+Private Schlüssel liegen
 nie unverschlüsselt auf der Platte und erscheinen nie in Logs. Jede Transaktion nutzt standardmäßig einen
 neuen Schlüssel. **Die Blockchain ist pseudonym, nicht anonym:** Klartext-Inhalte sind für jeden lesbar,
 der die Datenbank hat.
@@ -171,7 +190,7 @@ der die Datenbank hat.
 python -m unittest discover -s tests -t . -v
 ```
 
-97 Tests (plus Netzwerktests gegen echte OpenTimestamps-Server, Bitcoin-Explorer und das Tor-Netzwerk, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
+127 Tests (plus Netzwerktests gegen echte OpenTimestamps-Server, Bitcoin-Explorer und das Tor-Netzwerk, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
 Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockkette,
 sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Kette, Backup/Restore,
 Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
@@ -186,8 +205,7 @@ mit zurückdatierten Zeiten bauen.
 öffentliche OpenTimestamps-Kalender geschickt (nicht die Datei, nicht ihr Fingerabdruck). Nach meist 1–12 Stunden
 liefert „Nachweis aktualisieren“ die Bitcoin-Bestätigung. „Nachweis-Datei speichern“ legt eine `.ots`-Datei unter
 `Dokumente\PrivChain Nachweise` ab. Mit ihr und dem Original kann **jeder** den Zeitpunkt unabhängig prüfen,
-z. B. auf opentimestamps.org. PrivChain prüft die Bitcoin-Blockheader nicht selbst, die unabhängige Prüfung
-erfolgt mit der `.ots`-Datei.
+z. B. auf opentimestamps.org. Zusätzlich kann PrivChain den Bitcoin-Block selbst prüfen (siehe nächster Absatz).
 
 **Mit Bitcoin prüfen** (ab 1.4, nur auf Klick): PrivChain holt den Blockheader bei blockstream.info **und**
 mempool.space, verlangt identische Antworten, prüft Blockhash, Proof-of-Work (Mindestschwierigkeit) und dass die
@@ -203,7 +221,34 @@ Solange die App läuft, prüft sie stündlich, ob das letzte Backup älter als 2
 verschlüsselte Wallets, Nachweise und `node.json` in einen neuen Ordner `privchain-backup-JJJJMMTT-HHMMSS`.
 Die neuesten 10 bleiben, ältere löscht die App. Gelöscht werden nur Ordner mit genau diesem Namensmuster.
 Ist der Ordner nicht erreichbar (z. B. USB-Stick nicht eingesteckt), zeigt die App den Hinweis und versucht es
-stündlich erneut. Wiederherstellen wie gehabt mit `privchain restore <backup-ordner>`.
+stündlich erneut. Ab 1.8.1 entsteht ein Backup zuerst als `….partial` und bekommt seinen endgültigen Namen erst,
+wenn alles kopiert ist. Ein halbes Backup (z. B. Stick zu früh abgezogen) wird entfernt und nie für vollständig gehalten.
+
+## Backup und Wiederherstellung
+
+Was ein Backup (automatisch, „Backup“-Knopf oder `privchain backup`) enthält:
+
+| Datei/Ordner | Im Backup? | Bedeutung |
+|---|---|---|
+| `chain.db` | ✅ | die Blockchain |
+| `node.wallet`, `user.wallet` | ✅ (verschlüsselt) | deine Schlüssel. Ohne Passwort nutzlos, mit Passwort vollwertig. |
+| `node.json` | ✅ | Genesis-Hash, Einstellungen, Peers |
+| `ots/` | ✅ | Bitcoin-Nachweise |
+| `certs/` | ✅ | Zufallswerte deiner Zertifikate (zum Widerrufen nötig) |
+| `tor/` | ❌ | Schlüssel deiner `.onion`-Adresse. Auf einem neuen PC bekommst du eine **neue `.onion`-Adresse**. Teile sie deinen Teilnehmern mit. |
+
+**Wiederherstellen mit der installierten App** (einen „Wiederherstellen“-Knopf gibt es in der App noch nicht):
+1. PrivChain schließen.
+2. Im Explorer `%LOCALAPPDATA%\PrivChain\data` öffnen (in die Adresszeile eingeben). Vorhandene Dateien zur Sicherheit
+   in einen anderen Ordner verschieben, nicht löschen.
+3. Den **Inhalt** des Backup-Ordners `privchain-backup-JJJJMMTT-HHMMSS` in `%LOCALAPPDATA%\PrivChain\data` kopieren.
+4. PrivChain starten. Das Dashboard prüft die Kette und muss „gültig“ anzeigen. Es gelten die Passwörter, die zum
+   Zeitpunkt des Backups galten.
+
+Wer die Kommandozeile installiert hat (siehe [Installation](#installation-windows-powershell)), kann stattdessen
+`privchain --data-dir "$env:LOCALAPPDATA\PrivChain\data" restore <backup-ordner>` nutzen (bei geschlossener App).
+Der Befehl prüft das Backup zuerst und behält die alte Datenbank als `chain.db.before-restore`. Er übernimmt Wallets
+und `node.json` nur, wenn sie im Datenordner fehlen, `ots/` und `certs/` kopierst du in diesem Fall selbst.
 
 ## Netzwerk
 
@@ -214,8 +259,15 @@ die App 1–3 Minuten mit dem Tor-Netzwerk und zeigt dann **deine Adresse** (`�
   dein Node erzeugt Blöcke. Transaktionen der Teilnehmer kommen bei dir an und landen im nächsten Block, den du erzeugst.
 - **Beitreten:** Bei der Einrichtung „einer bestehenden Blockchain beitreten“ → `.onion`-Adresse und Wallet-Passwort.
   Danach erscheint der **Genesis-Hash**: Vergleiche ihn mit dem Ersteller, z. B. am Telefon. Stimmt er nicht → „abbrechen“.
+  „Abbrechen“ löscht nichts: Die übernommene Kette, das Wallet und `node.json` werden in `….rejected-<Datum>` umbenannt.
+- **Als Teilnehmer** hast du nur **ein** Passwort (das Wallet-Passwort, kein Node-Passwort) und bekommst beim Beitreten
+  **eigene 24 Wiederherstellungs-Wörter**. Aufschreiben! Du erzeugst keine Blöcke: Deine Transaktionen werden an den
+  Ersteller geschickt und erst bestätigt, wenn **sein** PC mit PrivChain und eingeschaltetem Netzwerk läuft und er einen
+  Block erzeugt.
 - Die App gleicht jede Minute mit allen eingetragenen Peers ab, „Jetzt abgleichen“ sofort.
 - Keine Portfreigabe, kein Server, keine Kosten. Niemand erfährt die IP-Adresse des anderen.
+- Schutz gegen Missbrauch (ab 1.8.1): Blöcke höchstens 4 MiB, höchstens 32 gleichzeitige Verbindungen und 60 fremde
+  Transaktionen pro Minute. Wartende Transaktionen, die älter als 24 Stunden sind, verfallen und müssen neu gesendet werden.
 
 **Ausprobieren mit zwei Nodes auf einem PC** (PowerShell): Starte eine zweite App mit eigenem Datenordner:
 ```powershell
@@ -266,10 +318,17 @@ Danach wie immer **Block erzeugen**. So funktioniert es:
 - **Bestehende Ketten:** Unter **Einstellungen → Wörter einrichten**. Ab dann erzeugte Schlüssel sind wiederherstellbar.
   Ältere Zufallsschlüssel und der Node-Schlüssel der Kette lassen sich nicht nachträglich in Wörter umwandeln,
   für sie bleibt das **Backup** nötig.
+- **Wörter anzeigen:** Beim Ersteller fragt die App ab 1.8.1 **beide** Passwörter (Wallet und Node) ab, damit das
+  Wallet-Passwort allein nicht an den Block-Schlüssel heranführt. Teilnehmer brauchen weiterhin nur das Wallet-Passwort.
 - **Wiederherstellen:** **Einstellungen → Wallet aus Wörtern wiederherstellen**. Die App durchsucht die Kette nach
-  Transaktionen deiner abgeleiteten Schlüssel. Vorhandene Wallet-Dateien werden umbenannt, nie gelöscht.
+  Transaktionen deiner abgeleiteten Schlüssel, ab 1.8.1 auch nach Token-Empfangs- und Wechselgeld-Adressen.
+  Token-Guthaben und das Widerrufen eigener Zertifikate sind danach wieder vollständig da.
+  Vorhandene Wallet-Dateien werden umbenannt, nie gelöscht.
 - **Grenze:** Die Wörter stellen Schlüssel wieder her, nicht die Blockchain-Daten. Ohne Netzwerk braucht es dafür weiterhin ein Backup.
 - Wer die Wörter kennt, kann deine Schlüssel nutzen. Nur auf Papier und offline aufbewahren.
+- **Ersteller nach dem Update auf 1.8.1:** einmal **Einstellungen → Wörter anzeigen** mit beiden Passwörtern aufrufen,
+  das stellt das Wallet um. Backups von vor 1.8.1 enthalten die Wörter noch, geschützt nur durch das Wallet-Passwort:
+  danach ein neues Backup machen und alte löschen oder so sicher aufbewahren wie die Wörter.
 
 Erweitern:
 - **Neuer Transaktionstyp:** in `tx.py` eine Funktion mit `@register_type("name")` anlegen, die den Payload validiert.
@@ -285,8 +344,17 @@ Erweitern:
 | `error: wrong password or corrupted data` | falsches Passwort. Ohne Passwort ist ein Wallet nicht wiederherstellbar. |
 | `no chain in … run privchain init` | falsches `--data-dir` oder noch nicht initialisiert |
 | Port 8765 belegt | `privchain explorer --port 8800` |
-| `validate` meldet Fehler | `privchain restore <backup-ordner>`. Die alte DB bleibt als `chain.db.before-restore` erhalten. |
+| `validate` meldet Fehler | Backup wiederherstellen, siehe [Backup und Wiederherstellung](#backup-und-wiederherstellung) |
 | `block timestamp too far in the future` | Systemuhr prüfen |
+| „Der Computer wurde durch Windows geschützt“ (SmartScreen) | **Weitere Informationen → Trotzdem ausführen**. Die App hat kein kostenpflichtiges Microsoft-Zertifikat. |
+| Wallet-Passwort vergessen | **Einstellungen → Wallet aus Wörtern wiederherstellen** mit deinen 24 Wörtern und einem neuen Passwort. Ohne Wörter (Ketten vor 1.4 ohne „Wörter einrichten“) ist das Wallet verloren. |
+| Automatisches Backup: `Ordner nicht erreichbar: …` | USB-Stick/Laufwerk einstecken oder unter **Einstellungen** einen anderen Zielordner wählen. Die App versucht es stündlich erneut. |
+| Netzwerk bleibt bei „verbinde mit dem Tor-Netzwerk …“ oder zeigt „✗ Fehler“ | Netzwerk aus- und wieder einschalten. Prüfen, ob Firewall/Virenscanner `tor.exe` im PrivChain-Ordner blockiert. In manchen Netzen (Firma, Schule) ist Tor gesperrt. |
+| `peer runs a different blockchain (genesis does not match)` | Die Adresse gehört zu einer anderen Kette. `.onion`-Adresse beim Ersteller nachfragen. |
+| `peer sent an invalid block – rejected (…)` | Der Peer liefert ungültige Daten. Nichts wurde übernommen. Peer entfernen und den Ersteller informieren. |
+| `only the creator of this blockchain produces blocks …` | Du bist Teilnehmer. Deine Transaktionen gehen an den Ersteller und landen in seinem nächsten Block. |
+| Nach dem Start fehlt der Genesis-Hash bzw. das Netzwerk meldet `genesis does not match`, im Datenordner liegt `node.json.corrupt-…` | `node.json` war beschädigt und wurde beiseitegelegt. App schließen, `node.json` aus dem letzten Backup in den Datenordner kopieren, App starten. |
+| Transaktionen bleiben „ausstehend“ | Der Ersteller ist offline oder hat noch keinen Block erzeugt. Warten, bis er online ist. Nach 24 Stunden verfallen sie und müssen neu gesendet werden. |
 
 ## Roadmap
 
@@ -294,9 +362,9 @@ Erweitern:
 |---|---|
 | 1 Fundament (Core, Genesis, Blöcke, Tx, Validierung, Speicher, Tests) | ✅ fertig |
 | 2 Explorer | ✅ fertig (nur lesend) |
-| 3 Wallet | ✅ Grundfunktionen (Schlüssel, Adressen, Signaturen, verschlüsselte Speicherung, Backup). Offen: Kontostände (erst mit Token-Typ sinnvoll), Mnemonic-Recovery |
+| 3 Wallet | ✅ Schlüssel, Adressen, Signaturen, verschlüsselte Speicherung, Backup, Wiederherstellungs-Wörter (1.4), Kontostände (1.5). Offen: Wiederherstellen eines Backups in der App |
 | 4 API | ✅ Lese-API. Schreib-API nur für die Desktop-App (Sitzungs-Token, ein Vorgang gleichzeitig). Offen: dauerhafte API-Schlüssel für fremde Programme |
 | Desktop-App + Updates | ✅ Windows-Installer, eigenes Fenster, signierte Opt-in-Updates über GitHub Releases |
 | 5 Netzwerk | ✅ ab 1.8: Tor-Onion-Services, Beitreten, Abgleich, Weiterleitung von Transaktionen. Offen: mehrere Authorities |
-| 6 Privacy | ⏳ Analyse in THREAT_MODEL.md. Offen: Tor/I2P-Transport, Confidential Transactions, ZK-Proofs |
-| 7 Token, Smart Contracts, Identitäten, Plugins | ⏳ nicht implementiert |
+| 6 Privacy | ✅ Tor-Transport (1.8). Offen: Confidential Transactions, ZK-Proofs |
+| 7 Token, Zertifikate, Smart Contracts, Plugins | ✅ Token (1.5), Zertifikate (1.7). ⏳ Smart Contracts, Plugins nicht implementiert |

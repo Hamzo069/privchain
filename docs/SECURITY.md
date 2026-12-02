@@ -13,13 +13,14 @@
 | Explorer | bindet nur an loopback, Host-Header-Allowlist (DNS-Rebinding), nur GET, strikte CSP ohne Inline-Skripte, `textContent` statt `innerHTML`, kein Access-Log, keine Fehlerdetails an den Client |
 | Desktop-App | eigenes Fenster (WebView2, private mode), Server nur auf zufälligem loopback-Port. Schreibaktionen nur mit 256-Bit-Sitzungstoken im Header `X-PrivChain-Token` (konstantzeitiger Vergleich). Ein eigener Header erzwingt einen CORS-Preflight, den der Server nie erlaubt, deshalb kein CSRF. Nur `application/json`, Body ≤ 64 KiB, Vorgänge serialisiert. Passwörter werden pro Aktion abgefragt und nicht im Speicher gehalten. |
 | Updates | nur nach Zustimmung (Opt-in), nur HTTPS mit Zertifikatsprüfung. Ed25519-Signatur über Version + SHA-256 der Datei, öffentlicher Schlüssel fest eingebaut, nur neuere Versionen, Größenlimit 200 MB. Ohne eingebauten Schlüssel (Entwickler-Builds) findet keine Verbindung statt. |
-| Backup/Restore | Backup über die SQLite-Backup-API (konsistent), kein Überschreiben. Restore validiert zuerst und behält die alte DB. |
+| Backup/Restore | Backup über die SQLite-Backup-API (konsistent), kein Überschreiben. Ab 1.8.1 zuerst in `<ziel>.partial`, umbenannt erst bei Erfolg, Namenskollisionen in derselben Sekunde bekommen `-2`, `-3`. `node.json` wird unter Sperre und atomar (Temp-Datei + `os.replace`) geschrieben. Restore validiert zuerst und behält die alte DB. |
 | Integrität | `privchain validate` = SQLite `integrity_check` + vollständige kryptografische Kettenprüfung + Genesis-Pin |
 
 ### Bewusste Entscheidungen
 - **SHA-256 statt SHA-3:** breiter unterstützt, hardwarebeschleunigt, keine bekannte Schwäche. SHA-3 kann über `alg` ergänzt werden.
-- **Kein X25519/HKDF in v1:** Es gibt noch keinen Kanal und keinen Empfänger-Schlüsselaustausch, der es braucht.
-  Kommt mit dem Netzwerk (Noise/TLS) bzw. mit Empfänger-Verschlüsselung.
+- **Kein X25519/HKDF in PrivChain selbst:** Den Kanal zwischen Nodes verschlüsselt und authentifiziert Tor
+  (Onion-Services, ab 1.8). Eine zusätzliche TLS- oder Noise-Schicht gibt es bewusst nicht. Ein eigener
+  Schlüsselaustausch kommt erst mit Empfänger-Verschlüsselung.
 - **BIP-39-Wörter ab 1.4:** bewusst ein zweiter Zugang zu den Schlüsseln. Sie werden beim Einrichten einmal angezeigt,
   mit Warnung (Papier, offline). Ableitung nach SLIP-0010, nur gehärtete Pfade, wie es Ed25519 verlangt.
 - **Eigene Bitcoin-Prüfung ohne eigenen Bitcoin-Node:** zwei unabhängige Explorer müssen identische Header liefern,
@@ -29,7 +30,22 @@
 - **Schreib-API nur für die eigene App:** Der Token entsteht bei jedem App-Start neu und existiert nur im App-Fenster.
   Der Explorer aus der CLI bleibt nur lesend. Dauerhafte API-Schlüssel für fremde Programme kommen erst mit Bedarf.
 - **Update-Signaturschlüssel in GitHub Actions:** bequem, aber wer das GitHub-Konto übernimmt, kann Updates signieren.
-  Gegenmaßnahme: Zwei-Faktor-Anmeldung. Strenger, aber aufwendiger wäre lokales Signieren auf einem Offline-PC.
+  Gegenmaßnahmen (ab 1.8.1): Der private Schlüssel `UPDATE_SIGNING_KEY` wird nur in **einem** eigenen Signier-Job
+  verwendet. Dieser lädt den fertigen Installer als Artefakt, installiert nur ein per Hash gepinntes `cryptography` und
+  signiert. Der Build-Job braucht kein Secret, der öffentliche Schlüssel ist als `UPDATE_PUBKEY` in
+  `privchain/updater.py` committet. Actions sind per Commit-SHA gepinnt, Build-Abhängigkeiten auf exakte Versionen.
+  Dazu Zwei-Faktor-Anmeldung. Strenger, aber aufwendiger wäre lokales Signieren auf einem Offline-PC.
+- **Wörter nur mit beiden Passwörtern (ab 1.8.1):** Beim Ersteller wird aus den Wörtern auch der Block-Schlüssel
+  abgeleitet. `/api/words/show` verlangt deshalb dort zusätzlich das Node-Passwort (sonst HTTP 400). `user.wallet`
+  enthält nur noch den SLIP-0010-Knoten `7563'/1'` (Schlüssel + Chain Code) für die Nutzerschlüssel, die Wörter liegen
+  verschlüsselt in `node.wallet`. Wallets von 1.4–1.8 werden beim nächsten Anzeigen der Wörter mit beiden Passwörtern
+  umgestellt (bzw. bei einer Wiederherstellung). Teilnehmer (ohne `node.wallet`) brauchen weiter nur das Wallet-Passwort.
+  **Grenze:** Ältere Kopien von `user.wallet` (Backups vor 1.8.1, `*.before-recovery-*`) enthalten die Wörter weiter
+  und geben mit dem alten Wallet-Passwort allein den Block-Schlüssel preis. Abhilfe: nach der Umstellung neu sichern und
+  alte Kopien löschen. Vollständig hilft nur eine neue Kette mit neuen Wörtern.
+- **P2P-Grenzen (ab 1.8.1):** Block ≤ 4 MiB, Antworten ≤ 8 MiB, Host-Header-Prüfung, 30 s Socket-Timeout,
+  ≤ 32 Verbindungen, ≤ 60 eingehende Transaktionen pro Minute, Mempool-Einträge verfallen nach 24 h. Jeder Fehler in
+  Peer-Daten wird zu `PeerError` und stoppt nur den Abgleich mit diesem Peer. Details: ARCHITECTURE.md.
 - **Kein Microsoft-Code-Signing:** kostet jährlich Geld. Folge: SmartScreen-Warnung bei der ersten Installation.
   Die Integrität der Updates sichert davon unabhängig die eigene Ed25519-Signatur.
 - **Kein Plugin-Loader in v1:** Python kann Plugin-Code nicht wirksam isolieren. Ein Loader für Fremdcode wäre
@@ -42,7 +58,7 @@
 | Erzeugung | Ed25519 über OpenSSL-CSPRNG |
 | Speicherung | nur verschlüsselt (Wallet-Datei) |
 | Backup | `privchain backup` kopiert die verschlüsselten Wallets mit |
-| Recovery | `privchain restore` + Passwort, oder (ab 1.4) 24 BIP-39-Wörter → SLIP-0010-Ableitung. Die Wörter liegen verschlüsselt im Wallet und werden nur nach Passworteingabe angezeigt. |
+| Recovery | `privchain restore` + Passwort, oder (ab 1.4) 24 BIP-39-Wörter → SLIP-0010-Ableitung. Die Wörter liegen verschlüsselt im Wallet (beim Ersteller ab 1.8.1 in `node.wallet`) und werden nur nach Passworteingabe angezeigt (beim Ersteller beide Passwörter). Die Wiederherstellung findet auch Token-Empfangs- und Wechselgeld-Adressen sowie den Aussteller-Schlüssel. |
 | Rotation | Nutzer: automatisch (Einmal-Schlüssel). Passwort: `wallet change-password` (neues Salt und Nonce). Authority: erst mit Multi-Authority-Konsens möglich. |
 | Widerruf | nicht in v1. Eine Kette kann nichts „vergessen“. Mit Multi-Authority kann Genesis-Governance Schlüssel entfernen. |
 
@@ -54,7 +70,8 @@
 - [x] alle externen Eingaben (Transaktionen, Blöcke, verschlüsselte Boxen, URL-Parameter) validiert und begrenzt
 - [x] parametrisierte SQL-Statements
 - [x] Explorer: nur loopback, nur lesend, Host-Prüfung, CSP, keine externen Ressourcen
-- [x] keine Telemetrie, kein Tracking, keine ausgehenden Verbindungen
+- [x] keine Telemetrie, kein Tracking, keine Verbindung ohne ausdrückliche Zustimmung: Updates (GitHub, Opt-in),
+  OpenTimestamps-Kalender und Bitcoin-Prüfung (blockstream.info, mempool.space) nur auf Klick, Tor-Netzwerk nur nach Einschalten
 - [x] Backup ohne Überschreiben, Restore nur nach Validierung
 - [x] atomare Schreibvorgänge für Wallets und Blöcke
 - [x] Manipulationserkennung getestet

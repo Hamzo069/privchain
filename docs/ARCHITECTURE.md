@@ -102,6 +102,20 @@ Multi-Authority-PoA mit Rotation, danach BFT (z. B. Tendermint-artig). PoS ergib
 Ablauf eines Abgleichs: `info` → Genesis mit dem gepinnten Hash vergleichen → fehlende Blöcke in Paketen zu 50 holen →
 jeder Block über `Blockchain.accept_block`, also exakt dieselbe `validate_block`-Prüfung wie lokal (inkl. Ledger) →
 eigene ausstehende Transaktionen an den Peer senden. Netzwerk-I/O läuft ohne die Schreibsperre, nur das Anhängen hält sie.
-Es gibt keinen zentralen Server, Peers werden manuell eingetragen. Bei nur einer Authority sind Forks ausgeschlossen,
-solange der Ersteller nicht zwei verschiedene Blöcke gleicher Höhe signiert. Dann bleibt jeder Node bei dem,
-den er zuerst gesehen hat, und meldet den Konflikt.
+Es gibt keinen zentralen Server, Peers werden manuell eingetragen.
+
+Regeln beim Abgleich (ab 1.8.1):
+- Jeder empfangene Block muss genau die Höhe „eigene Höhe + 1“ haben, sonst `PeerError`. Ein Paket, das keinen Block
+  hinzufügt, beendet den Abgleich mit `PeerError` (keine Endlosschleife).
+- Jeder Fehler beim Parsen oder Prüfen von Peer-Daten (auch `RecursionError`, Floats, falsche Typen) wird zu `PeerError`.
+  `Network.sync_all` fängt jede Ausnahme pro Peer und vermerkt sie beim Peer, die Hintergrundschleife läuft weiter.
+- Grenzen: Block ≤ 4 MiB (`MAX_BLOCK_BYTES`, kanonisches JSON, `produce_block` hört vorher auf), Antwort von
+  `/p2p/blocks` ≤ 8 MiB (mindestens ein Block), `/p2p/tx` höchstens 60 Transaktionen pro Minute insgesamt (sonst 429),
+  Mempool-Einträge älter als 24 h werden verworfen.
+- P2P-Server: Host-Header muss die eigene Onion-Adresse (ohne Port oder `:7777`) oder `127.0.0.1:<port>` sein (sonst 403),
+  Socket-Timeout 30 s, höchstens 32 gleichzeitige Verbindungen (sonst 503).
+
+Forks: Bei nur einer Authority gibt es keine, solange der Ersteller nicht zwei verschiedene Blöcke gleicher Höhe
+signiert. Tut er es doch, bleibt jeder Node bei dem Block, den er zuerst angenommen hat. Der abweichende Block des
+Peers scheitert an `prev_hash` und der Abgleich endet mit `PeerError`. Eine eigene Fork-Erkennung oder -Auflösung
+gibt es nicht. Der Fehler erscheint nur als Abgleichsfehler beim Peer.

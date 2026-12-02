@@ -1,4 +1,4 @@
-# Threat Model (v1.0)
+# Threat Model (Stand 1.8.1)
 
 ## Schutzgüter
 1. Integrität der Blockchain-Daten
@@ -14,9 +14,9 @@ Ausgehende Verbindungen außerdem nur auf ausdrücklichen Klick (Updates, OpenTi
 
 ## Angreifer und Bewertung
 
-| # | Angreifer / Risiko | v1-Status | Maßnahme / Grenze |
+| # | Angreifer / Risiko | Status | Maßnahme / Grenze |
 |---|---|---|---|
-| 1 | Netzwerkbeobachter | geschützt | Peer-Verkehr läuft nur über Tor (Ende-zu-Ende-verschlüsselt, Onion-Adressen statt IPs). Ein Beobachter sieht nur, *dass* Tor genutzt wird. |
+| 1 | Netzwerkbeobachter | geschützt (Peers) / **nicht** (Opt-in-Dienste) | Peer-Verkehr läuft nur über Tor (Ende-zu-Ende-verschlüsselt, Onion-Adressen statt IPs). Ein Beobachter sieht nur, *dass* Tor genutzt wird. **Grenze:** Updates (GitHub), OpenTimestamps-Kalender und die Bitcoin-Prüfung (blockstream.info, mempool.space) laufen direkt über HTTPS, nicht über Tor. Beobachter und Dienst sehen deine IP-Adresse und den Zeitpunkt, die Explorer zusätzlich die Blocknummer. Diese Aufrufe gibt es nur nach Zustimmung bzw. Klick. |
 | 2 | Betreiber anderer Nodes | geschützt (Integrität) / teilweise (Verfügbarkeit) | Jeder empfangene Block wird vollständig geprüft (Signatur des Erstellers, Hash-Kette, Kontostände, Zertifikatsregeln), ein böser Peer kann nichts Ungültiges einschleusen. Er kann Blöcke **zurückhalten**. Er sieht, welche Transaktionen ein Node ihm schickt, aber nicht dessen IP. Er kennt die Blockchain-Inhalte, die ohnehin öffentlich für alle Teilnehmer sind. |
 | 3 | Zugriff auf Netzwerkverkehr | geschützt | Tor verschlüsselt, die Onion-Adresse authentifiziert die Gegenstelle (kein MITM ohne den privaten Onion-Schlüssel). Explorer: Host-Header-Prüfung, strikte CSP. Lokaler P2P-Server nur auf loopback. |
 | 4 | Zugriff auf die lokale Datenbank | **teilweise** | **Lesen:** Klartext-Payloads, Zeitstempel und Public Keys sind sichtbar. Verschlüsselte Payloads nicht. **Schreiben:** jede Änderung wird von `validate` erkannt. Ein kompletter Austausch der Kette wird durch den gepinnten Genesis-Hash erkannt. |
@@ -26,19 +26,21 @@ Ausgehende Verbindungen außerdem nur auf ausdrücklichen Klick (Updates, OpenTi
 | 8 | Metadatenanalyse | reduziert | Zeitstempel nur sekundengenau, keine IP, keine Node-ID in Transaktionen, keine Logs. Payload-Größe ist sichtbar, auch bei Verschlüsselung. |
 | 9 | Identitätsverknüpfung | reduziert | keine Namensfelder (strenge Feldvalidierung lehnt unbekannte Felder ab). Node-Schlüssel und Nutzer-Wallet sind getrennt. **Grenze:** Was der Nutzer in `--text` schreibt, steht dauerhaft in der Kette. |
 | 10 | Manipulation von Blockchain-Daten | geschützt | Hash-Kette, Merkle Root, Ed25519-Signaturen, Genesis-Pin. Getestet in `tests/test_chain.py`. |
-| 11 | Kompromittierter Schlüssel | teilweise | **Nutzerschlüssel:** Einmal-Schlüssel begrenzen den Schaden auf eine Transaktion. **Authority-Schlüssel:** Angreifer kann neue Blöcke signieren. Abhilfe in v1: Passwort ändern und aus einem Backup prüfen. Echte Rotation und Widerruf brauchen Multi-Authority-Konsens (Phase 5). |
-| 12 | Supply Chain | minimiert | genau eine Laufzeitabhängigkeit (`cryptography`, PyCA, OpenSSL), dazu `pywebview` nur in der Desktop-App. Explorer ohne CDN, Fonts oder externe Skripte. Updates nur signiert und nach Zustimmung. **Grenze:** Wer das GitHub-Konto mit dem Signatur-Secret übernimmt, kann Updates signieren, deshalb 2FA. Siehe SECURITY.md. |
+| 11 | Kompromittierter Schlüssel | teilweise | **Nutzerschlüssel:** Einmal-Schlüssel begrenzen den Schaden auf eine Transaktion. **Authority-Schlüssel:** Angreifer kann neue Blöcke signieren. Abhilfe bisher: Passwort ändern und aus einem Backup prüfen. Ab 1.8.1 reicht das Wallet-Passwort allein nicht mehr, um über die Wörter an den Authority-Schlüssel zu kommen. Echte Rotation und Widerruf brauchen Multi-Authority-Konsens (Phase 5). |
+| 12 | Supply Chain | minimiert | drei Laufzeitabhängigkeiten (`cryptography`, `opentimestamps`, `mnemonic`), dazu `pywebview` nur in der Desktop-App und Tor (signaturgeprüft) nur im Windows-Installer. Explorer ohne CDN, Fonts oder externe Skripte. Updates nur signiert und nach Zustimmung. Ab 1.8.1: Signatur-Secret nur im isolierten Signier-Job, Actions per Commit-SHA und Build-Abhängigkeiten auf exakte Versionen gepinnt. **Grenze:** Wer das GitHub-Konto mit dem Signatur-Secret übernimmt, kann Updates signieren, deshalb 2FA. Siehe SECURITY.md. |
 
 ## Netzwerk (ab 1.8)
 - **Rollen:** Nur der im Genesis-Block eingetragene Ersteller erzeugt Blöcke (PoA). Teilnehmer replizieren und leiten
   eigene Transaktionen weiter. Ein Teilnehmer kann keine Blöcke fälschen. Der Ersteller kann Transaktionen ignorieren
-  (Zensur) und muss online sein, damit Transaktionen bestätigt werden. Abhilfe: mehrere Authorities (Nr. 2).
+  (Zensur) und muss online sein, damit Transaktionen bestätigt werden. Abhilfe: mehrere Authorities (Multi-Authority-PoA, siehe Roadmap im README).
 - **Erstkontakt (Trust on first use):** Beim Beitreten wird der Genesis-Hash angezeigt und muss außerhalb der App
   verglichen werden. Danach ist er gepinnt, eine untergeschobene andere Kette wird bei jedem Abgleich erkannt.
 - **Onion-Adresse:** Sie ist an den Node gebunden (Schlüssel im Datenordner unter `tor/`), nicht an eine Person.
   Wer sie kennt, kann die (öffentlichen) Blöcke abrufen und Transaktionen einreichen, nichts weiter.
-- **Missbrauch:** Größenlimits (Transaktion ≤ 32 KiB, Antworten ≤ 8 MiB), Mempool-Obergrenze (5000), nur gültige
-  Transaktionen werden angenommen.
+- **Missbrauch:** Größenlimits (Transaktion ≤ 32 KiB, Block ≤ 4 MiB, Antworten ≤ 8 MiB), Mempool-Obergrenze (5000),
+  nur gültige Transaktionen werden angenommen. Ab 1.8.1 außerdem: höchstens 60 eingehende Transaktionen pro Minute,
+  Mempool-Einträge verfallen nach 24 h, Host-Header-Prüfung, 30 s Timeout, höchstens 32 gleichzeitige Verbindungen.
+  Ein Peer, der ungültige oder unpassende Daten schickt, beendet nur den Abgleich mit ihm (`PeerError`).
 - **Grenze:** Zeitliche Muster (wann ein Node online ist, wann Transaktionen auftauchen) können Rückschlüsse erlauben.
   Tor schützt die IP, nicht das Verhalten.
 
@@ -52,15 +54,19 @@ Ausgehende Verbindungen außerdem nur auf ausdrücklichen Klick (Updates, OpenTi
   wie beim Referenz-Client. Die Kalender können also nicht prüfen, ob eine bekannte Datei verankert wurde, und zwei
   Verankerungen sind nicht verknüpfbar. Sie sehen die IP-Adresse. Beim Aktualisieren werden nur die drei fest
   eingebauten Kalender kontaktiert, nie URLs aus einer Nachweis-Datei (kein SSRF, kein Tracking über präparierte Nachweise).
-  Grenze: Die App prüft die Bitcoin-Blockheader nicht selbst, das leistet die unabhängige Prüfung der `.ots`-Datei.
+  Die Blockheader prüft die App auf Klick selbst (nächster Punkt), unabhängig davon ist die `.ots`-Datei mit jedem
+  OpenTimestamps-Werkzeug prüfbar.
 
-- **Eigene Bitcoin-Prüfung:** nur auf Klick. blockstream.info und mempool.space sehen IP-Adresse und Blocknummer.
+- **Eigene Bitcoin-Prüfung (ab 1.4):** nur auf Klick. Header von blockstream.info **und** mempool.space müssen
+  identisch sein, dazu Blockhash, Mindest-Proof-of-Work und Merkle-Wurzel des Nachweises. Die Explorer sehen IP-Adresse und Blocknummer.
   Aus der Blocknummer lässt sich grob ableiten, wann verankert wurde, aber nicht was.
 
 ## Token
-- Kontostände und Beträge sind für jeden mit Zugriff auf die Kette sichtbar. Wechselgeld-Adressen und neue Empfangsadressen
-  pro Zahlung erschweren die Verknüpfung, verhindern sie aber nicht: Wer Beträge und Zeitpunkte vergleicht, kann
-  Zusammenhänge erraten. Abhilfe wären vertrauliche Beträge (Nr. 9 auf der Liste).
+- Kontostände und Beträge sind für jeden mit Zugriff auf die Kette sichtbar. Neue Empfangsadressen pro Zahlung
+  erschweren die Verknüpfung über Zahlungen hinweg. **Wechselgeld ist dagegen eindeutig verknüpft:** Eine Überweisung
+  nennt die Wechselgeld-Adresse im Feld `change`, jeder sieht also, welche neue Adresse dem Absender gehört. Wer
+  Beträge und Zeitpunkte vergleicht, kann weitere Zusammenhänge erraten. Abhilfe wären vertrauliche Beträge
+  (Confidential Transactions, siehe Tabelle unten).
 - Kein Geldwert und keine Börse. Mit einem einzigen Node ist der Betreiber die alleinige Instanz.
 
 ## Zertifikate
@@ -72,7 +78,8 @@ Ausgehende Verbindungen außerdem nur auf ausdrücklichen Klick (Updates, OpenTi
 
 ## Wiederherstellungs-Wörter
 - Sie sind ein vollwertiger Schlüssel. Wer sie sieht, kann alle abgeleiteten Schlüssel nutzen. Sie werden nie im
-  Klartext gespeichert (nur im verschlüsselten Wallet) und nur nach Passworteingabe angezeigt.
+  Klartext gespeichert (nur im verschlüsselten Wallet) und nur nach Passworteingabe angezeigt. Beim Ersteller sind
+  ab 1.8.1 beide Passwörter nötig, weil aus den Wörtern auch der Block-Schlüssel folgt.
 - Malware, die den Bildschirm mitliest, während die Wörter angezeigt werden, kann sie stehlen (siehe Angreifer 5).
 
 ## Was an Anonymität erreichbar ist und was nicht
@@ -87,13 +94,13 @@ Verschlüsselte Payloads sind ohne Passphrase nicht lesbar.
 - Wer die Wallet-Datei **und** das Passwort hat, sieht alle eigenen Adressen.
 - Daten in einer Blockchain sind praktisch **nicht löschbar**. Personenbezogene Daten gehören nicht hinein,
   auch nicht verschlüsselt (Verschlüsselung kann in Zukunft gebrochen werden, z. B. durch schwache Passphrasen).
-- In einem künftigen Netzwerk verrät die IP-Adresse beim Senden mehr als jede Adresse in der Kette.
-  Dagegen hilft erst ein Transport über Tor/I2P oder ein Dandelion++-artiges Weiterleitungsverfahren (Phase 6).
+- Im Netzwerk schützt Tor die IP-Adresse (ab 1.8). Zeitliche Muster bleiben sichtbar, ein Dandelion++-artiges
+  Weiterleitungsverfahren gibt es nicht. Die Opt-in-Dienste (Updates, OpenTimestamps, Bitcoin-Prüfung) sehen die IP.
 
 ## Bewertung künftiger Privacy-Technologien (Phase 6)
 | Technologie | Nutzen | Risiko / Aufwand | Empfehlung |
 |---|---|---|---|
-| Tor/I2P-Transport | verbirgt IP-Adressen | gering, etablierte Software | **als Erstes**, sobald Netzwerk existiert |
+| Tor-Transport | verbirgt IP-Adressen | gering, etablierte Software | ✅ umgesetzt in 1.8 (I2P nicht geplant) |
 | Dandelion++ | erschwert Ursprungsbestimmung | mittel | mit Netzwerk-Phase |
 | Confidential Transactions (Pedersen + Bulletproofs) | verbirgt Beträge | hoch, braucht Token-Modell | erst nach Token. Nur mit auditierten Bibliotheken (z. B. dalek). |
 | zk-SNARKs/STARKs | Nachweise ohne Offenlegung | sehr hoch, Trusted Setup bzw. Performance | nur für klar definierte Nachweise. Bibliotheken: arkworks, halo2. |

@@ -1,0 +1,108 @@
+# Änderungen
+
+Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur, wenn du es erlaubt hast
+(siehe [README](README.md#automatische-updates)).
+
+## 1.8.1 – Fehlerbehebungen und Sicherheit
+
+**Wiederherstellung**
+- „Wallet aus Wörtern wiederherstellen“ findet jetzt auch Token-Empfangs- und Wechselgeld-Adressen. Vorher konnten nach
+  einer Wiederherstellung Token-Guthaben fehlen. Das Guthaben ist danach genau so hoch wie vorher.
+- Der Aussteller-Schlüssel für Zertifikate wird wiederhergestellt. Alte Zertifikate lassen sich danach wieder widerrufen.
+
+**Schutz des Block-Schlüssels (Ersteller)**
+- „Wörter anzeigen“ verlangt beim Ersteller einer Blockchain jetzt **Wallet- und Node-Passwort**. Bisher reichte das
+  Wallet-Passwort, um über die Wörter auch an den Schlüssel zu kommen, der Blöcke signiert.
+- Die Wörter liegen beim Ersteller nicht mehr im Nutzer-Wallet, sondern verschlüsselt im Node-Wallet.
+- Teilnehmer (beigetretene Nodes) brauchen weiterhin nur das Wallet-Passwort.
+
+**Updates**
+- Der private Update-Schlüssel wird nur noch in einem eigenen Signier-Job verwendet, der den fertigen Installer signiert.
+  Der öffentliche Schlüssel ist fest im Quellcode eingetragen. GitHub Actions und Build-Abhängigkeiten sind auf
+  exakte Versionen gepinnt.
+
+**Einstellungen und Backup**
+- `node.json` wird unter Sperre und atomar geschrieben. Gleichzeitige Änderungen gehen nicht mehr verloren, eine
+  beschädigte Datei bringt die App nicht mehr dauerhaft zum Absturz (Kopie als `node.json.corrupt-<Zeit>`). Der darin
+  gepinnte Genesis-Hash fehlt dann, siehe Troubleshooting im README.
+- Ein Backup entsteht zuerst als `….partial` und bekommt seinen Namen erst, wenn alles kopiert ist. Halbe Backups
+  werden entfernt. Zwei Backups in derselben Sekunde schlagen nicht mehr fehl (Endung `-2`, `-3`). Fehler beim automatischen Backup werden
+  in den Einstellungen angezeigt, statt die Sicherung still abzubrechen.
+
+**Netzwerk**
+- Jeder Fehler beim Start von Tor führt zum Status „✗ Fehler“ mit Meldung, statt endlos „verbinde …“ anzuzeigen.
+- Abgleich: Blöcke müssen lückenlos aufeinander folgen. Ein Peer mit unpassenden oder kaputten Daten beendet nur den
+  Abgleich mit diesem Peer, der Abgleich mit den anderen läuft weiter. Keine Endlosschleife mehr.
+- Grenzen gegen Missbrauch: Block höchstens 4 MiB, Antworten höchstens 8 MiB, höchstens 32 gleichzeitige Verbindungen,
+  höchstens 60 eingehende Transaktionen pro Minute, Prüfung des Host-Headers, 30 s Timeout.
+- Wartende Transaktionen, die älter als 24 Stunden sind, verfallen.
+
+**Dokumentation**
+- README und `docs/` auf den Stand von 1.8 gebracht: Verbindungen nur mit Zustimmung, Abhängigkeiten, Backup-Inhalt,
+  Wiederherstellen mit der App, Teilnehmer-Rolle, Fehlermeldungen. Neu: diese Datei.
+
+### Was du nach dem Update tun solltest
+- **Ersteller einer Blockchain:** Einmal **Einstellungen → Wörter anzeigen** aufrufen und beide Passwörter eingeben.
+  Dabei stellt die App dein Wallet auf das neue Format um (eine Wiederherstellung aus Wörtern tut das ebenfalls). Bis
+  dahin liegen die Wörter noch im alten Format im Nutzer-Wallet.
+- **Ersteller: alte Backups.** Backups von vor 1.8.1 (und Dateien `user.wallet.before-recovery-*`) enthalten die Wörter
+  weiterhin im alten Format, also nur mit dem Wallet-Passwort geschützt. Nach der Umstellung ein neues Backup machen und
+  die alten löschen, oder sie so sicher aufbewahren wie die Wörter selbst. Ganz behebt das nur eine neue Blockchain mit neuen Wörtern.
+- **Wer schon einmal aus Wörtern wiederhergestellt hat** und Token oder Zertifikate nutzt: die Wiederherstellung mit
+  1.8.1 wiederholen, damit fehlende Adressen und der Aussteller-Schlüssel gefunden werden. Vorhandene Wallet-Dateien
+  werden dabei umbenannt, nicht gelöscht.
+- Transaktionen, die länger als 24 Stunden unbestätigt waren, sind verfallen: bei Bedarf neu senden.
+- **Zwei Nodes auf einem PC (Test-Adresse `127.0.0.1:…`):** beide auf 1.8.1 aktualisieren. Ein 1.8.0-Node wird vom
+  1.8.1-Server abgewiesen (Host-Prüfung). Verbindungen über `.onion`-Adressen sind nicht betroffen.
+- Blöcke sind jetzt höchstens 4 MB groß. Eine Kette aus 1.8.0, die schon einen größeren Block enthält, gilt danach als
+  ungültig. Bei normaler Nutzung entstehen solche Blöcke nicht (dafür bräuchte es Hunderte große Transaktionen in einem Block).
+
+## 1.8.0 – Netzwerk über Tor
+- Peer-to-Peer-Netzwerk: anderen Blockchains beitreten, Blöcke abgleichen, Transaktionen weiterleiten.
+- Verbindungen nur über Tor-Onion-Services. Keine Portfreigabe, niemand sieht die IP-Adresse des anderen.
+- Nur der Ersteller erzeugt Blöcke. Jeder empfangene Block wird vollständig geprüft.
+- Beitreten mit Vergleich des Genesis-Hashes und „Abbrechen“ (benennt die Dateien um, löscht nichts).
+- Der Windows-Installer enthält Tor, nur wenn dessen PGP-Signatur geprüft ist.
+- Nachtrag: Tor-Ausgabe wird beim Beenden sauber geschlossen.
+
+## 1.7.0 – Zertifikate
+- Signierte, prüfbare und widerrufbare Bescheinigungen. In der Kette steht nur ein Fingerabdruck mit Zufallswert.
+- Widerruf nur durch den ursprünglichen Aussteller, nur einmal. Prüfen per Datei oder `privchain cert verify`.
+- Ausgestellte Zertifikate liegen lokal und sind im Backup enthalten.
+
+## 1.6.0 – Automatisches Backup
+- Tägliches Backup in einen Ordner deiner Wahl (z. B. USB-Stick), die neuesten 10 bleiben.
+- Nicht erreichbarer Ordner wird angezeigt und stündlich erneut versucht. Knopf „Jetzt sichern“.
+
+## 1.5.0 – Eigene Token (Lernwährung)
+- Token mit fester Gesamtmenge erstellen, empfangen, senden, Kontostände anzeigen.
+- Die Kette verhindert Überziehen und Doppelausgaben, auch in korrekt signierten Blöcken.
+- Wechselgeld auf eine neue eigene Adresse, Zahlung aus mehreren Adressen.
+
+## 1.4.0 – PDF-Nachweis, eigene Bitcoin-Prüfung, Wiederherstellungs-Wörter
+- Nachweis als PDF mit Fingerabdruck, Notarisierung, Bitcoin-Block und Prüfanleitung.
+- „Mit Bitcoin prüfen“: Blockheader von zwei unabhängigen Explorern, Proof-of-Work und Merkle-Wurzel werden lokal geprüft.
+- 24 Wiederherstellungs-Wörter (BIP-39). Neue Ketten leiten auch den Node-Schlüssel daraus ab, bestehende Wallets
+  können Wörter nachträglich einrichten.
+
+## 1.3.0 – Bitcoin-Verankerung
+- Optionale Verankerung notarisierter Dateien in Bitcoin über OpenTimestamps.
+- Die Kalender sehen nie den Fingerabdruck der Datei. `.ots`-Nachweise zum unabhängigen Prüfen.
+
+## 1.2.0 – Datei-Notarisierung
+- Fingerabdruck (SHA-256) einer Datei speichern und später prüfen, ob sie unverändert ist. Kein Dateiname in der Kette.
+- `privchain notarize` und `privchain verify`. Datenbank-Schema v2, die App migriert beim Start.
+
+## 1.1.1 – Kleinigkeiten
+- Eigenes App-Symbol, Versionsanzeige in den Einstellungen, Fenstertitel „PrivChain“.
+
+## 1.1.0 – Desktop-App
+- Desktop-App für Windows mit Installer, Schreibaktionen nur mit Sitzungstoken.
+- Signierte Updates über GitHub Releases, nur nach Zustimmung.
+- Releases entstehen automatisch, sobald eine neue Versionsnummer auf `main` landet.
+
+## 1.0.0 – Grundlage
+- Blöcke, signierte Transaktionen, Merkle Trees, Proof-of-Authority, vollständige Kettenprüfung.
+- Verschlüsselte Wallets (Argon2id + AES-256-GCM), neue Einmal-Adresse pro Transaktion.
+- SQLite-Speicher mit Migrationen, Backup und geprüftem Restore. Nur lesender Web-Explorer.
+- (1.0 und 1.1 wurden gemeinsam als erste Version veröffentlicht.)
