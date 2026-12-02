@@ -3,6 +3,32 @@
 Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur, wenn du es erlaubt hast
 (siehe [README](README.md#automatische-updates)).
 
+## 1.9.0 – Wallet und Entwicklermodus
+
+**Wallet**
+- Der Bereich „Token“ heißt in der App jetzt „Wallet“: großer Kontostand, Knöpfe „Senden“ und „Empfangen“,
+  Token als Karten.
+- Verlauf mit Ein- und Ausgängen (auch noch wartende). Zahlungen an dich selbst und Wechselgeld erscheinen nicht doppelt.
+- „Empfangen“ zeigt deine Adresse groß, zum Kopieren und als QR-Code.
+- „Senden“ kann einen QR-Code einlesen: mit der Webcam oder aus einem Bild bzw. Screenshot (Strg+V). Die Adresse wird
+  nur eingetragen, gesendet wird erst nach deinem Klick. Beim Senden wählst du den Token aus einer Liste.
+
+**Entwicklermodus**
+- Häkchen „Entwicklermodus: Passwörter für diese Sitzung merken“ in den Einstellungen und bei Passwortabfragen.
+- Wallet- und Node-Passwort werden nur im Arbeitsspeicher der laufenden App gemerkt, nie auf der Festplatte und nie im
+  Browser. Jedes Passwort wird vor dem Merken geprüft.
+- Solange er aktiv ist, steht „Entwicklermodus aktiv“ mit dem Knopf „Sperren“ sichtbar in der App. Sperren, ein Neustart
+  der App oder eine Wiederherstellung aus den Wörtern löscht die gemerkten Passwörter.
+- Achtung: Solange er aktiv ist, kann jeder an diesem PC ohne Passwort senden, Blöcke erzeugen, die Wörter sehen oder das
+  Passwort ändern. Siehe [Bedrohungsmodell](docs/THREAT_MODEL.md).
+
+**Einstellungen**
+- Neu: „Passwort ändern“ für Wallet und (beim Ersteller) Node – bisher nur über die Kommandozeile.
+
+**Drittanbieter**
+- jsQR 1.4.0 (Apache-2.0) liegt zum Lesen von QR-Codes lokal in der App, mit fest geprüfter Prüfsumme. Es wird nichts
+  aus dem Internet geladen.
+
 ## 1.8.2 – Neues Design
 
 Nur die Oberfläche ist neu. Funktionen, Daten und Schnittstellen bleiben unverändert.
