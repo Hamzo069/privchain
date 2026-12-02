@@ -58,6 +58,7 @@ function form(fields, submitLabel, onSubmit) {
       : el("input", { type: x.type, name: x.name, autocomplete: x.type === "password" ? "off" : "on" });
     if (x.required) input.required = true;
     if (x.min) input.minLength = x.min;
+    if (x.value) input.value = x.value;
     const lab = el("label", { "data-field": x.name }, x.label, input);
     if (x.hint) lab.append(el("span", { class: "hint" }, x.hint));
     if (x.hidden) lab.hidden = true;
@@ -286,7 +287,30 @@ async function settingsPage() {
     el("h2", {}, "Datensicherung"),
     kv([["Datenordner", el("span", { class: "mono" }, st.data_dir)], ["Backup-Ordner", el("span", { class: "mono" }, st.backup_dir)]]),
     el("div", { class: "actions" }, bkBtn), bkOut,
+    autoBackupSettings(st),
   );
+}
+
+function autoBackupSettings(st) {
+  const status = st.last_auto_backup_error ? msg(false, "Letzter Versuch fehlgeschlagen: " + st.last_auto_backup_error)
+    : st.last_auto_backup ? msg(true, "Letztes automatisches Backup: " + time(st.last_auto_backup))
+    : st.auto_backup_dir ? el("div", { class: "msg" }, "Noch kein automatisches Backup.") : "";
+  const out = el("div");
+  return el("div", {},
+    el("h2", {}, "Automatisches Backup"),
+    el("p", {}, "Sichert einmal täglich (solange die App läuft) Blockchain und verschlüsselte Wallets in einen Ordner deiner Wahl – " +
+      "am besten auf einem USB-Stick oder einer externen Festplatte. Die neuesten 10 Backups bleiben erhalten. " +
+      "Ist der Ordner nicht erreichbar, wird es später erneut versucht."),
+    status,
+    form([{ name: "auto_backup_dir", type: "text", label: "Zielordner (leer = aus)", value: st.auto_backup_dir || "",
+            hint: "z. B. E:\\PrivChain-Backups – der Ordner muss bereits existieren." }],
+      "Speichern", async (v) => {
+        const r = await post("settings", { auto_backup_dir: v.auto_backup_dir });
+        return r.auto_backup_dir ? "Gespeichert. Das erste Backup folgt innerhalb einer Stunde – oder jetzt mit „Jetzt sichern“." : "Automatisches Backup ausgeschaltet.";
+      }),
+    st.auto_backup_dir ? el("div", { class: "actions" }, actionButton("Jetzt sichern", false, out, async () => {
+      out.replaceChildren(msg(true, "Gesichert: " + (await post("backup/now")).path));
+    })) : "", out);
 }
 
 function updateInfo(u) {

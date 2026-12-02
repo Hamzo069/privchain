@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -48,6 +49,15 @@ def run_installer_and_exit(path: Path) -> None:
     threading.Timer(1.0, lambda: os._exit(0)).start()  # let the HTTP response reach the window first
 
 
+def _backup_loop(write: WriteApi) -> None:
+    while True:
+        try:
+            write.auto_backup()  # does nothing unless a folder is set and the last backup is > 24 h old
+        except Exception:  # never let a backup problem stop the app; the error is shown in settings
+            pass
+        time.sleep(3600)
+
+
 def main() -> int:
     home = app_home()
     dd = DataDir(home / "data")
@@ -59,6 +69,7 @@ def main() -> int:
                      open_folder=open_folder)
     srv = make_server(dd, port=0, write=write, token=token)  # port 0: free random port
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=_backup_loop, args=(write,), daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_address[1]}/?app={token}"
     try:
         import webview  # pywebview

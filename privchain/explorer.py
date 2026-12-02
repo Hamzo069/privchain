@@ -162,6 +162,7 @@ class WriteApi:
                   "/api/anchor": self.anchor, "/api/anchor/refresh": self.anchor_refresh,
                   "/api/anchor/verify": self.anchor_verify, "/api/export": self.export,
                   "/api/anchor/open-folder": self.anchor_open, "/api/backup": self.backup,
+                  "/api/backup/now": self.backup_now,
                   "/api/words/show": self.words_show, "/api/words/setup": self.words_setup,
                   "/api/words/recover": self.words_recover,
                   "/api/token/create": self.token_create, "/api/token/send": self.token_send,
@@ -360,7 +361,39 @@ class WriteApi:
         finally:
             s.close()
 
+    def auto_backup(self):
+        """Called hourly by the app; serialized with all other writes."""
+        with self.lock:
+            return self._auto_backup(force=False)
+
+    def _auto_backup(self, force: bool):
+        if not self.dd.initialized:
+            return None
+        s = self._store()
+        try:
+            return node.auto_backup(self.dd, s, force=force)
+        finally:
+            s.close()
+
+    def backup_now(self, b):
+        if not self.dd.config().get("auto_backup_dir"):
+            raise ValidationError("no backup folder set")
+        path = self._auto_backup(force=True)  # handle() already holds the lock
+        if path is None:
+            raise ValidationError(self.dd.config().get("last_auto_backup_error") or "backup failed")
+        return {"path": path}
+
     def settings(self, b):
+        if "auto_backup_dir" in b:
+            d = b["auto_backup_dir"]
+            if not isinstance(d, str):
+                raise ValidationError("auto_backup_dir must be text")
+            d = d.strip()
+            if d and (not Path(d).is_absolute() or not Path(d).is_dir()):
+                raise ValidationError(f"folder does not exist: {d}")
+            if d and Path(d).resolve() in (self.dd.root.resolve(), *self.dd.root.resolve().parents):
+                raise ValidationError("the backup folder must not contain the data folder")
+            self.dd.update_config(auto_backup_dir=d or None, last_auto_backup_error=None)
         if "update_check" in b:
             if not isinstance(b["update_check"], bool):
                 raise ValidationError("update_check must be true or false")
@@ -368,7 +401,9 @@ class WriteApi:
         return {"version": __version__, "update_check": self.dd.config().get("update_check"),
                 "recovery_words": bool(self.dd.config().get("recovery_words")),
                 "updates_configured": bool(updater.UPDATE_PUBKEY), "data_dir": str(self.dd.root),
-                "backup_dir": str(self.backup_root)}
+                "backup_dir": str(self.backup_root), "auto_backup_dir": self.dd.config().get("auto_backup_dir"),
+                "last_auto_backup": self.dd.config().get("last_auto_backup"),
+                "last_auto_backup_error": self.dd.config().get("last_auto_backup_error")}
 
     def update_check(self, b):
         self._pending_update = info = updater.check()

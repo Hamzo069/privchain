@@ -1,5 +1,6 @@
 """Data directory layout, node configuration and node-level operations (shared by CLI and app)."""
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -122,3 +123,32 @@ def backup(dd: DataDir, dest: Path, store) -> Path:
 
 def backup_name() -> str:
     return f"privchain-backup-{time.strftime('%Y%m%d-%H%M%S')}"
+
+
+BACKUP_NAME = re.compile(r"^privchain-backup-\d{8}-\d{6}$")
+AUTO_BACKUP_INTERVAL = 24 * 3600
+AUTO_BACKUP_KEEP = 10
+
+
+def auto_backup(dd: DataDir, store, force: bool = False, now: float | None = None) -> str | None:
+    """Daily backup into the configured folder; keeps the newest AUTO_BACKUP_KEEP.
+    Returns the new backup path, or None if nothing was due. Errors are recorded in node.json."""
+    cfg, now = dd.config(), time.time() if now is None else now
+    target = cfg.get("auto_backup_dir")
+    if not target or (not force and now - cfg.get("last_auto_backup", 0) < AUTO_BACKUP_INTERVAL):
+        return None
+    target = Path(target)
+    if not target.is_dir():  # e.g. USB stick not plugged in – try again later
+        dd.update_config(last_auto_backup_error=f"Ordner nicht erreichbar: {target}")
+        return None
+    try:
+        dest = backup(dd, target / backup_name(), store)
+    except OSError as e:
+        dd.update_config(last_auto_backup_error=f"{type(e).__name__}: {e}")
+        return None
+    # prune: only our own folders (exact name pattern), oldest first by name = by time
+    ours = sorted(p for p in target.iterdir() if p.is_dir() and BACKUP_NAME.match(p.name))
+    for old in ours[:-AUTO_BACKUP_KEEP]:
+        shutil.rmtree(old)
+    dd.update_config(last_auto_backup=int(now), last_auto_backup_error=None)
+    return str(dest)

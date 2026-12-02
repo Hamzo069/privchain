@@ -1,4 +1,4 @@
-# PrivChain 1.5
+# PrivChain 1.6
 
 Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft vollständig lokal,
 ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
@@ -17,6 +17,7 @@ ohne Netzwerk, Kryptowährung, Telemetrie oder Cloud-Dienste.
 - **Eigene Bitcoin-Prüfung:** Blockheader von zwei unabhängigen Explorern, Proof-of-Work und Merkle-Wurzel werden lokal geprüft
 - **Nachweis als PDF:** einseitiger Bericht mit Fingerabdruck, Notarisierung, Bitcoin-Block und Prüfanleitung
 - **Wiederherstellungs-Wörter (BIP-39, 24 Wörter):** Schlüssel lassen sich ohne Wallet-Datei wiederherstellen
+- **Automatisches Backup:** täglich in einen Ordner deiner Wahl (z. B. USB-Stick), die neuesten 10 bleiben
 - **Eigene Token (Lernwährung):** erstellen, empfangen, senden, Kontostände. Die Kette verhindert Überziehen und Doppelausgaben.
 
 **Noch nicht implementiert** (bewusst, siehe [Roadmap](#roadmap)): P2P-Netzwerk, schreibende REST-API,
@@ -168,7 +169,7 @@ der die Datenbank hat.
 python -m unittest discover -s tests -t . -v
 ```
 
-78 Tests (plus zwei Netzwerktests gegen echte OpenTimestamps-Server und Bitcoin-Explorer, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
+82 Tests (plus zwei Netzwerktests gegen echte OpenTimestamps-Server und Bitcoin-Explorer, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
 Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockkette,
 sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Kette, Backup/Restore,
 Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
@@ -192,6 +193,15 @@ Merkle-Wurzel zum Nachweis passt. Die Explorer sehen deine IP-Adresse und die Bl
 
 **Nachweis speichern (PDF)** legt `<Dateiname> - Nachweis.pdf` und, falls verankert, `<Dateiname>.ots` unter
 `Dokumente\PrivChain Nachweise` ab. Der Dateiname steht nur in diesen lokalen Dateien, nirgends sonst.
+
+## Automatisches Backup
+
+**Einstellungen → Automatisches Backup → Zielordner**, z. B. `E:\PrivChain-Backups` (der Ordner muss existieren).
+Solange die App läuft, prüft sie stündlich, ob das letzte Backup älter als 24 Stunden ist, und sichert dann Blockchain,
+verschlüsselte Wallets, Nachweise und `node.json` in einen neuen Ordner `privchain-backup-JJJJMMTT-HHMMSS`.
+Die neuesten 10 bleiben, ältere löscht die App. Gelöscht werden nur Ordner mit genau diesem Namensmuster.
+Ist der Ordner nicht erreichbar (z. B. USB-Stick nicht eingesteckt), zeigt die App den Hinweis und versucht es
+stündlich erneut. Wiederherstellen wie gehabt mit `privchain restore <backup-ordner>`.
 
 ## Token (Lernwährung, kein echter Geldwert)
 

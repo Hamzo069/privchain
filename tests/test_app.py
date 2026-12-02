@@ -157,6 +157,21 @@ class AppApiTest(unittest.TestCase):
         self.assertIn("change", tx["token"])
         self.assertTrue(self.req("GET", "/api/validate")[1]["ok"])
 
+    def test_auto_backup_settings(self):
+        self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})
+        target = Path(self._tmp.name) / "usb"
+        self.assertEqual(self.req("POST", "/api/backup/now")[0], 400)                          # no folder set
+        for bad in ("relative/path", str(target), str(self.dd.root.parent)):                     # missing / contains data
+            self.assertEqual(self.req("POST", "/api/settings", {"auto_backup_dir": bad})[0], 400, bad)
+        target.mkdir()
+        st = self.req("POST", "/api/settings", {"auto_backup_dir": str(target)})[1]
+        self.assertEqual(st["auto_backup_dir"], str(target))
+        st, r = self.req("POST", "/api/backup/now")
+        self.assertEqual(st, 200, r)
+        self.assertTrue((Path(r["path"]) / "chain.db").exists())
+        self.assertIsNotNone(self.req("POST", "/api/settings")[1]["last_auto_backup"])
+        self.assertIsNone(self.req("POST", "/api/settings", {"auto_backup_dir": ""})[1]["auto_backup_dir"])
+
     def test_write_protection(self):
         body = {"node_password": "nodepass1", "wallet_password": "walletpass1"}
         self.assertEqual(self.req("POST", "/api/init", body, token=None)[0], 403)
