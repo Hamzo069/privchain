@@ -129,11 +129,13 @@ class AppApiTest(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/words/setup", {"wallet_password": "walletpass1"})[0], 400)  # already set
         tx = self.req("POST", "/api/tx", {"text": "a", "wallet_password": "walletpass1"})[1]
         self.req("POST", "/api/block", {"node_password": "nodepass1"})
+        self.req("POST", "/api/dev/enable", both)
         bad = " ".join(words.split()[:-1] + ["abandon"])
         self.assertEqual(self.req("POST", "/api/words/recover", {"words": bad, "wallet_password": "newpass12"})[0], 400)
         st, rec = self.req("POST", "/api/words/recover", {"words": words.upper(), "wallet_password": "newpass12",
                                                            "node_password": "newnode12"})
         self.assertEqual((st, rec), (200, {"keys_recovered": 1, "node_key_recovered": True}))
+        self.assertFalse(self.req("POST", "/api/dev/status", {})[1]["dev_mode"])  # stale passwords dropped
         self.assertEqual(self.req("POST", "/api/block", {"node_password": "newnode12"})[0], 200)  # recovered node key works
         self.assertEqual(self.req("POST", "/api/tx", {"text": "b", "wallet_password": "newpass12"})[0], 200)
         self.assertTrue(list(self.dd.root.glob("user.wallet.before-recovery-*")))  # old file kept

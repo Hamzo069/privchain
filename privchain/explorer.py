@@ -503,7 +503,9 @@ class WriteApi:
         words = check_words(_str(b, "words"))  # fail fast, before scanning the chain
         s = self._store()
         try:
-            return node.recover(self.dd, s, words, _str(b, "wallet_password"), b.get("node_password") or "")
+            result = node.recover(self.dd, s, words, _str(b, "wallet_password"), b.get("node_password") or "")
+            self.dev_lock(b)  # recovery sets new passwords: remembered ones would be stale
+            return result
         finally:
             s.close()
 
