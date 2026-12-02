@@ -1,3 +1,4 @@
+import hashlib
 import http.client
 import json
 import tempfile
@@ -275,6 +276,18 @@ class AppApiTest(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/password", body)[0], 200)
         self.assertEqual(self.req("POST", "/api/dev/status")[1], off)
         self.assertEqual(self.req("POST", "/api/block", {"node_password": "nodepass2"})[0], 200)
+
+    def test_vendored_jsqr_pinned(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", "/jsQR.js", headers={"Host": f"127.0.0.1:{self.port}"})
+        r = c.getresponse()
+        body = r.read()
+        c.close()
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "text/javascript; charset=utf-8"))
+        # jsqr@1.4.0 dist/jsQR.js; change only together with docs/SECURITY.md
+        self.assertEqual(hashlib.sha256(body).hexdigest(),
+                         "bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859")
+        self.assertEqual(self.req("GET", "/jsQR.LICENSE.txt")[0], 404)  # whitelist stays a whitelist
 
     def test_weak_token_rejected(self):
         with self.assertRaises(ValueError):

@@ -90,6 +90,7 @@
 | `mnemonic` ≥ 0.21 | BIP-39-Wörter und Seed (Trezor-Referenzimplementierung, MIT) | reine Python-Bibliothek mit offiziellen Wortlisten. Die Schlüsselableitung (SLIP-0010) liegt in `crypto.py` und ist gegen die offiziellen Testvektoren geprüft. |
 | Tor (Expert Bundle, nur Windows-Installer) | Onion-Services und SOCKS für das P2P-Netzwerk | wird beim Build vom Tor-Projekt geladen und **nur eingebaut, wenn die PGP-Signatur vom Tor-Browser-Entwicklerschlüssel `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290` stammt**. Sonst bricht der Build ab. Unter Linux wird das System-`tor` genutzt. |
 | `pywebview` (nur Desktop-App) | natives Fenster über Microsoft WebView2 | verbreitet, BSD-Lizenz. Lädt keine externen Inhalte, die App zeigt nur die lokale Seite. |
+| `jsQR.js` 1.4.0 (vendored, Apache-2.0) | QR-Codes im Explorer lesen | unveränderte Kopie von `jsqr@1.4.0/dist/jsQR.js` (npm-Integrität sha512 geprüft), liegt lokal in `privchain/static/`, kein CDN. **Festgepinnt:** SHA-256 `bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859`, ein Test schlägt bei jeder Abweichung fehl. Enthält keine Netzwerkzugriffe (die einzige URL steht in einem Kommentar). Updates nur bewusst: Datei, Hash und Test zusammen ändern. |
 | `pyinstaller`, Inno Setup (nur Build) | .exe und Installer | laufen nur in GitHub Actions, nicht auf deinem PC |
 | Standardbibliothek | sqlite3, http.server, json, hashlib, secrets, argparse | keine Fremdabhängigkeit |
 

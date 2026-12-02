@@ -69,6 +69,7 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path dist\PrivChain\_internal\privchain\static\app.js)) { exit 1 }
+          if (-not (Test-Path dist\PrivChain\_internal\privchain\static\jsQR.js)) { exit 1 }
           $p = Start-Process -FilePath dist\PrivChain\PrivChain.exe -ArgumentList "--selftest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "frozen selftest failed: $($p.ExitCode)"; exit 1 }
       - name: Bundle Tor (only if signed by the Tor Browser Developers key)

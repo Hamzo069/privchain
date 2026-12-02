@@ -79,6 +79,8 @@ Versionsänderung lösen kein Release aus. Manuell: Actions → release → „R
   `opentimestamps` (Bitcoin-Verankerung), `mnemonic` (Wiederherstellungs-Wörter). Für die Desktop-App aus dem
   Quellcode zusätzlich `pywebview`. Für das Netzwerk brauchst du `tor` (im Windows-Installer schon enthalten,
   unter Linux das System-Paket `tor`). Details: [docs/SECURITY.md](docs/SECURITY.md#dependency-audit).
+- Mitgeliefert (Drittanbieter-Datei): `privchain/static/jsQR.js` (QR-Code-Scanner im Browser, jsQR 1.4.0 von cozmo,
+  Apache-2.0, Lizenztext in `privchain/static/jsQR.LICENSE.txt`).
 
 ## Installation (Windows PowerShell)
 

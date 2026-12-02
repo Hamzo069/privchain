@@ -31,7 +31,8 @@ from .wallet import Wallet, WalletError, check_words, new_words
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png"),
-          "/favicon.ico": ("icon.png", "image/png")}
+          "/favicon.ico": ("icon.png", "image/png"),
+          "/jsQR.js": ("jsQR.js", "text/javascript")}  # vendored jsqr@1.4.0, hash pinned in tests
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BODY = 64 * 1024
 USER_ERRORS = (ValidationError, WalletError, CryptoError, StorageError, txm.TxError,
