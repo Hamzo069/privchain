@@ -61,12 +61,14 @@ class Tor:
             "Log notice stdout",
         ]) + "\n", encoding="utf-8")
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-        self.proc = subprocess.Popen([exe, "-f", str(torrc)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     text=True, encoding="utf-8", errors="replace", creationflags=flags)
+        # local reference: stop() from another thread sets self.proc to None while we are still waiting
+        proc = self.proc = subprocess.Popen([exe, "-f", str(torrc)], stdout=subprocess.PIPE,
+                                            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                            errors="replace", creationflags=flags)
         ready = threading.Event()
 
         def read():
-            for line in self.proc.stdout:
+            for line in proc.stdout:
                 self.log = (self.log + [line.strip()])[-20:]
                 if "Bootstrapped 100%" in line:
                     ready.set()
@@ -74,13 +76,16 @@ class Tor:
         threading.Thread(target=read, daemon=True).start()
         deadline = time.time() + timeout
         while not ready.wait(0.5):
-            if self.proc.poll() is not None or time.time() > deadline:
+            if proc.poll() is not None or time.time() > deadline:
                 last = self.log[-1] if self.log else "no output"
                 self.stop()
                 raise TorError(f"Tor could not connect: {last}")
         hostname = hs / "hostname"
         while not hostname.exists() and time.time() < deadline:
             time.sleep(0.2)
+        if not hostname.exists():
+            self.stop()
+            raise TorError("Tor did not create the onion address")
         self.onion = hostname.read_text().strip()
         return self.onion, self.socks_port
 

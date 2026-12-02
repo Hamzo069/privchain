@@ -40,14 +40,20 @@ def open_folder(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
-def run_installer_and_exit(path: Path) -> None:
+def run_installer_and_exit(path: Path, before_exit=lambda: None) -> None:
     """Start the verified installer detached, then quit so it can replace our files."""
     if sys.platform != "win32":
         raise OSError("automatic installation is only supported on Windows")
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RESTARTAPPLICATIONS"],
                      creationflags=flags, close_fds=True)
-    threading.Timer(1.0, lambda: os._exit(0)).start()  # let the HTTP response reach the window first
+    def stop_and_exit():
+        try:
+            before_exit()  # stop Tor so the installer can replace tor.exe
+        finally:
+            os._exit(0)
+
+    threading.Timer(1.0, stop_and_exit).start()  # let the HTTP response reach the window first
 
 
 def _backup_loop(write: WriteApi) -> None:
@@ -66,8 +72,8 @@ def main() -> int:
     if dd.initialized:
         SQLiteStorage(dd.db).close()  # opening read-write applies pending schema migrations after an update
     token = secrets.token_urlsafe(32)
-    write = WriteApi(dd, home / "backups", on_install=run_installer_and_exit, export_dir=export_dir(),
-                     open_folder=open_folder)
+    write = WriteApi(dd, home / "backups", on_install=lambda p: run_installer_and_exit(p, write.network.stop),
+                     export_dir=export_dir(), open_folder=open_folder)
     write.network = Network(dd, write.lock)
     if dd.config().get("network_enabled"):
         write.network.start()

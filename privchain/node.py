@@ -1,7 +1,10 @@
 """Data directory layout, node configuration and node-level operations (shared by CLI and app)."""
 import json
+import os
 import re
 import shutil
+import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -9,6 +12,7 @@ DB_FILE = "chain.db"
 NODE_KEY_FILE = "node.wallet"     # PoA authority key (block production)
 USER_WALLET_FILE = "user.wallet"  # user keys (transaction signing) – kept separate from node identity
 CONFIG_FILE = "node.json"
+_CONFIG_LOCK = threading.RLock()  # node.json is read-merge-written from several app threads
 
 
 class DataDir:
@@ -27,16 +31,33 @@ class DataDir:
 
     def config(self) -> dict:
         try:
-            return json.loads(self.config_path.read_text(encoding="utf-8"))
+            cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+            if isinstance(cfg, dict):
+                return cfg
         except FileNotFoundError:
             return {}
+        except ValueError:  # corrupt JSON / encoding
+            pass
+        with _CONFIG_LOCK:  # set the broken file aside once so callers do not fail forever
+            try:
+                self.config_path.replace(self.config_path.with_name(f"{CONFIG_FILE}.corrupt-{int(time.time())}"))
+            except OSError:
+                pass
+        return {}
 
     def write_config(self, cfg: dict) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.config_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        with _CONFIG_LOCK:
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp = self.config_path.with_name(CONFIG_FILE + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.config_path)
 
     def update_config(self, **values) -> None:
-        self.write_config({**self.config(), **values})
+        with _CONFIG_LOCK:
+            self.write_config({**self.config(), **values})
 
 
 def initialize(dd: DataDir, node_password: str, wallet_password: str) -> tuple[str, str]:
@@ -117,17 +138,31 @@ def recover(dd: DataDir, store, words: str, wallet_password: str, node_password:
 
 def backup(dd: DataDir, dest: Path, store) -> Path:
     """Chain (consistent SQLite copy) + encrypted wallets + node.json into a new directory."""
-    dest = Path(dest)
-    if dest.exists():
-        raise FileExistsError(f"{dest} already exists")
-    dest.mkdir(parents=True)
-    store.backup(dest / dd.db.name)
-    for f in (dd.node_key, dd.user_wallet, dd.config_path):
-        if f.exists():
-            shutil.copy2(f, dest / f.name)
-    for d in (dd.ots, dd.certs):
-        if d.exists():
-            shutil.copytree(d, dest / d.name)
+    base, n = Path(dest), 1
+    while True:  # auto-named backups get a -2, -3 ... suffix if the second is already taken
+        dest = base if n == 1 else base.with_name(f"{base.name}-{n}")
+        part = dest.with_name(dest.name + ".partial")
+        try:
+            if dest.exists():
+                raise FileExistsError(f"{dest} already exists")
+            part.mkdir(parents=True)
+            break
+        except FileExistsError:
+            if not BACKUP_NAME.match(base.name):
+                raise
+            n += 1
+    try:  # fill <dest>.partial, publish by rename only when complete
+        store.backup(part / dd.db.name)
+        for f in (dd.node_key, dd.user_wallet, dd.config_path):
+            if f.exists():
+                shutil.copy2(f, part / f.name)
+        for d in (dd.ots, dd.certs):
+            if d.exists():
+                shutil.copytree(d, part / d.name)
+        part.rename(dest)
+    except BaseException:
+        shutil.rmtree(part, ignore_errors=True)
+        raise
     return dest
 
 
@@ -135,7 +170,7 @@ def backup_name() -> str:
     return f"privchain-backup-{time.strftime('%Y%m%d-%H%M%S')}"
 
 
-BACKUP_NAME = re.compile(r"^privchain-backup-\d{8}-\d{6}$")
+BACKUP_NAME = re.compile(r"^privchain-backup-\d{8}-\d{6}(-\d+)?$")
 AUTO_BACKUP_INTERVAL = 24 * 3600
 AUTO_BACKUP_KEEP = 10
 
@@ -153,11 +188,12 @@ def auto_backup(dd: DataDir, store, force: bool = False, now: float | None = Non
         return None
     try:
         dest = backup(dd, target / backup_name(), store)
-    except OSError as e:
+    except (OSError, sqlite3.Error) as e:
         dd.update_config(last_auto_backup_error=f"{type(e).__name__}: {e}")
         return None
     # prune: only our own folders (exact name pattern), oldest first by name = by time
-    ours = sorted(p for p in target.iterdir() if p.is_dir() and BACKUP_NAME.match(p.name))
+    ours = sorted((p for p in target.iterdir() if p.is_dir() and BACKUP_NAME.match(p.name)),
+                  key=lambda p: (p.name[:32], int(p.name[33:] or 0)))  # 32 = len("privchain-backup-YYYYMMDD-HHMMSS")
     for old in ours[:-AUTO_BACKUP_KEEP]:
         shutil.rmtree(old)
     dd.update_config(last_auto_backup=int(now), last_auto_backup_error=None)

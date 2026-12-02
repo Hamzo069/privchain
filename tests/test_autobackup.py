@@ -1,4 +1,6 @@
+import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -56,6 +58,33 @@ class AutoBackupTest(unittest.TestCase):
         (self.target / "stick-not-plugged-in").mkdir()
         self.assertIsNotNone(self.run_at(100_100))
         self.assertIsNone(self.dd.config()["last_auto_backup_error"])
+
+    def test_same_second_unique_and_failure_leaves_no_folder(self):
+        self.dd.update_config(auto_backup_dir=str(self.target))
+        a, b = self.run_at(100_000, force=True), self.run_at(100_000, force=True)
+        self.assertNotEqual(a, b)
+        self.assertTrue(node.BACKUP_NAME.match(Path(b).name))
+        with mock.patch.object(self.store, "backup", side_effect=sqlite3.OperationalError("disk I/O error")):
+            self.assertIsNone(self.run_at(200_000, force=True))
+        self.assertIn("disk I/O error", self.dd.config()["last_auto_backup_error"])
+        self.assertEqual(sorted(p.name for p in self.target.iterdir()), sorted([Path(a).name, Path(b).name]))
+
+    def test_corrupt_config_is_set_aside(self):
+        self.dd.config_path.write_text('{"a": 1}}', encoding="utf-8")
+        self.assertEqual(self.dd.config(), {})
+        self.dd.update_config(a=2)
+        self.assertEqual(self.dd.config(), {"a": 2})
+        self.assertEqual(len(list(self.dd.root.glob("node.json.corrupt-*"))), 1)
+
+    def test_concurrent_updates_keep_valid_json(self):
+        before = self.dd.config()
+        threads = [threading.Thread(target=lambda i=i: [self.dd.update_config(**{f"k{i}": j}) for j in range(50)])
+                   for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(self.dd.config(), {**before, **{f"k{i}": 49 for i in range(4)}})
 
 
 if __name__ == "__main__":

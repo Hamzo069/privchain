@@ -4,7 +4,7 @@ import time
 
 from . import p2p
 from .node import DataDir
-from .tor import Tor, TorError, free_port
+from .tor import Tor, free_port
 
 SYNC_INTERVAL = 60
 MAX_PEERS = 20
@@ -34,11 +34,15 @@ class Network:
     def _run(self) -> None:
         if self.use_tor:
             self.state, self.error = "starting", None
-            self.tor = Tor(self.dd.root / "tor", self.server.server_address[1])
-            try:
-                self.onion, self.socks_port = self.tor.start()
-            except TorError as e:
-                self.state, self.error = "error", str(e)
+            try:  # any failure (Tor missing, PermissionError, stop() racing us) must end in "error", never hang
+                tor = self.tor = Tor(self.dd.root / "tor", self.server.server_address[1])
+                self.onion, self.socks_port = tor.start()
+                if self._stop.is_set():  # stopped while Tor was starting
+                    tor.stop()
+                    return
+            except Exception as e:
+                if not self._stop.is_set():  # after stop() the state stays "off"
+                    self.state, self.error = "error", str(e) or type(e).__name__
                 self._ready.set()
                 return
         self.state = "ready"
@@ -57,6 +61,7 @@ class Network:
             self.server.server_close()
         self.server = self.tor = self.onion = self.socks_port = None
         self.state = "off"
+        self._ready.set()  # wake wait_ready(); it reports "off"
 
     def wait_ready(self, timeout: float = 200) -> None:
         if not self._ready.wait(timeout) or self.state != "ready":

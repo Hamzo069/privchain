@@ -71,6 +71,18 @@ class Socks5Test(unittest.TestCase):
         srv.close()
 
 
+class TorStartFailureTest(unittest.TestCase):
+    def test_any_start_exception_ends_in_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            net = Network(node.DataDir(tmp), threading.Lock())
+            with mock.patch("privchain.network.Tor.start", side_effect=PermissionError("denied")):
+                net.start()
+                with self.assertRaises(p2p.PeerError):
+                    net.wait_ready(5)
+            self.assertEqual((net.state, net.error), ("error", "denied"))
+            net.stop()
+
+
 class TwoNodesTest(unittest.TestCase):
     """Two complete nodes on loopback – exactly what a user can run on one PC."""
 
