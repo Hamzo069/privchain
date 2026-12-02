@@ -17,6 +17,7 @@ from tests.helpers import FAST_KDF
 class _Base(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)  # cleanups run LIFO: stores a test closes via addCleanup go first (Windows locks)
         self.root = Path(self._tmp.name)
         self._kdf = mock.patch.object(crypto, "DEFAULT_KDF", FAST_KDF)
         self._kdf.start()
@@ -26,7 +27,6 @@ class _Base(unittest.TestCase):
 
     def tearDown(self):
         self._kdf.stop()
-        self._tmp.cleanup()
 
 
 class RecoveryWithTokensTest(_Base):

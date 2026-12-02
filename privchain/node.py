@@ -30,20 +30,21 @@ class DataDir:
         return self.db.exists()
 
     def config(self) -> dict:
-        try:
-            cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
-            if isinstance(cfg, dict):
-                return cfg
-        except FileNotFoundError:
-            return {}
-        except ValueError:  # corrupt JSON / encoding
-            pass
-        with _CONFIG_LOCK:  # set the broken file aside once so callers do not fail forever
+        # read under the lock too: on Windows os.replace fails while another thread has the file open
+        with _CONFIG_LOCK:
             try:
+                cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+                if isinstance(cfg, dict):
+                    return cfg
+            except FileNotFoundError:
+                return {}
+            except ValueError:  # corrupt JSON / encoding
+                pass
+            try:  # set the broken file aside once so callers do not fail forever
                 self.config_path.replace(self.config_path.with_name(f"{CONFIG_FILE}.corrupt-{int(time.time())}"))
             except OSError:
                 pass
-        return {}
+            return {}
 
     def write_config(self, cfg: dict) -> None:
         with _CONFIG_LOCK:
@@ -53,7 +54,14 @@ class DataDir:
                 json.dump(cfg, f, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, self.config_path)
+            for attempt in range(20):  # Windows: a virus scanner may hold the file for a moment
+                try:
+                    os.replace(tmp, self.config_path)
+                    break
+                except PermissionError:
+                    if attempt == 19:
+                        raise
+                    time.sleep(0.05)
 
     def update_config(self, **values) -> None:
         with _CONFIG_LOCK:
