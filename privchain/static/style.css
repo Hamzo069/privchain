@@ -282,7 +282,7 @@ details > form.panel { box-shadow: none; }
 @media (max-width: 600px) { .stats { grid-template-columns: 1fr 1fr; } .status-rows .pill { min-width: 0; } }
 #blockview { margin-top: var(--sp-5); }
 #blockview > h2 { margin-top: 0; }
-.drop { display: grid; gap: 6px; place-items: center; text-align: center; padding: 36px 20px; margin-bottom: var(--sp-4);
+.drop { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; place-items: center; text-align: center; padding: 36px 20px; margin-bottom: var(--sp-4);
         border: 2px dashed var(--border-strong); border-radius: var(--r-lg); background: var(--surface); cursor: pointer; }
 .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .drop:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -320,7 +320,7 @@ section > h2:first-child { margin-top: var(--sp-6); }
 .bv-block { background: var(--surface); border: 1px solid var(--bv-frame); box-shadow: 3px 3px 0 var(--bv-edge); }
 .bv-chain > li:first-child .bv-block { border-top: 3px solid var(--accent); padding-top: calc(0.625rem - 2px); }
 a.bv-wait:hover, .bv-block:hover { border-color: var(--text-muted); }
-.bv-block:focus-visible, a.bv-wait:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.bv-block:focus-visible, a.bv-wait:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; } /* inset: an outer ring is clipped by the scroller and the sticky box */
 
 /* Waiting box: dashed = not yet sealed. Sticky so it stays in view; its bg hides cards scrolling underneath. */
 .bv-wait { position: sticky; left: 0; z-index: 1; background: var(--surface); border: 1px dashed var(--text-muted); }
@@ -356,6 +356,6 @@ a.bv-wait:hover, .bv-block:hover { border-color: var(--text-muted); }
 @keyframes bv-in { from { opacity: 0; transform: scale(0.9); } }
 .bv-grown { animation: bv-shift 0.6s cubic-bezier(0.2, 0.7, 0.2, 1); }
 .bv-grown > li:first-child .bv-block { animation: bv-in 0.6s ease-out; }
-@media (prefers-reduced-motion: reduce) { .bv-grown, .bv-grown .bv-block { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .bv-grown, .bv-grown > li:first-child .bv-block { animation: none; } }
 @media (max-width: 480px) { .bv-wide { display: none; }
   .bv { --bv-card: 6.75rem; --bv-gap: 0.5rem; --bv-tile: 11px; --bv-tgap: 3px; } }
