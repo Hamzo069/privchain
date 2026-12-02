@@ -722,6 +722,149 @@ function kv(rows) {
 }
 function verdict(ok, yes, no) { return el("span", { class: ok ? "ok" : "bad" }, ok ? yes : no); }
 
+// --- Block view (dashboard #blockview) ---------------------------------------------------
+// CSP-safe: builds DOM with createElement + textContent + className only (no style, no innerHTML).
+
+const BV_TYPES = [ // [key, label] in display order; shape/colour come from CSS class bv-c-<key>
+  ["data", "Daten"], ["notary", "Notarisierung"], ["token", "Token"], ["cert", "Zertifikat"], ["other", "Sonstige"]];
+const BV_GROUP = { data: "data", notary: "notary", token_create: "token", transfer: "token",
+  cert_issue: "cert", cert_revoke: "cert" };
+const BV_MAX_CELLS = 20; // 5 x 4 waffle per card
+
+function bvEl(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// /api/block/<h>.txs -> {data, notary, token, cert, other}
+function bvTypesOf(txs) {
+  const t = {};
+  for (const x of txs) { const k = BV_GROUP[x.type] || "other"; t[k] = (t[k] || 0) + 1; }
+  return t;
+}
+
+const bvTotal = (types) => BV_TYPES.reduce((s, [k]) => s + (types[k] || 0), 0);
+
+// Cells per type. Up to max tx: one cell = one tx. Above: largest-remainder scaling so proportions hold,
+// and every type that is present keeps at least one cell (a lone certificate must not vanish).
+function bvCells(types, max) {
+  const n = BV_TYPES.map(([k]) => types[k] || 0), total = n.reduce((a, b) => a + b, 0);
+  if (total <= max) return n;
+  const raw = n.map((v) => (v * max) / total), out = raw.map(Math.floor);
+  let left = max - out.reduce((a, b) => a + b, 0);
+  raw.map((r, i) => [r - out[i], i]).sort((a, b) => b[0] - a[0]).slice(0, left).forEach(([, i]) => out[i]++);
+  n.forEach((v, i) => { if (v && !out[i]) { out[i] = 1; out[out.indexOf(Math.max(...out))]--; } });
+  return out;
+}
+
+const bvFmtTime = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+const bvFmtDay = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit" });
+const bvFmtDate = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+function bvShortTime(ts, now) { // today -> "14:05", else "02.12."
+  const d = new Date(ts * 1000);
+  return d.toDateString() === now.toDateString() ? bvFmtTime.format(d) : bvFmtDay.format(d);
+}
+const bvFullTime = (ts) => { const d = new Date(ts * 1000); return bvFmtDate.format(d) + " " + bvFmtTime.format(d); };
+const bvTx = (n) => (n === 1 ? "1 Transaktion" : n + " Transaktionen");
+
+function bvLabel(b) { // "Block 7, 3 Transaktionen: 2 Notarisierung, 1 Token, 02.12.2026 14:05"
+  const n = bvTotal(b.types);
+  const parts = BV_TYPES.filter(([k]) => b.types[k]).map(([k, l]) => b.types[k] + " " + l);
+  return "Block " + b.height + ", " + (n ? bvTx(n) + ": " + parts.join(", ") : "keine Transaktionen") +
+    ", " + bvFullTime(b.timestamp);
+}
+
+function bvWaffle(cells, hollow) {
+  const w = bvEl("span", "bv-waffle");
+  w.setAttribute("aria-hidden", "true");
+  cells.forEach((c, i) => { for (let j = 0; j < c; j++) w.append(bvEl("span", "bv-cell bv-c-" + BV_TYPES[i][0])); });
+  for (let j = 0; j < Math.min(hollow, BV_MAX_CELLS); j++) w.append(bvEl("span", "bv-cell bv-c-pending"));
+  return w;
+}
+
+function bvBlock(b, now) {
+  const n = bvTotal(b.types);
+  const a = bvEl("a", "bv-block");
+  a.href = "#/block/" + b.height;
+  a.setAttribute("aria-label", bvLabel(b));
+  a.title = bvLabel(b);
+  a.append(bvEl("span", "bv-h", "Block " + b.height));
+  if (n) a.append(bvWaffle(bvCells(b.types, BV_MAX_CELLS), 0));
+  else a.append(bvEl("span", "bv-waffle bv-empty", "leer"));
+  const meta = bvEl("span", "bv-meta");
+  meta.append(bvEl("span", "", n + " Tx" + (n > BV_MAX_CELLS ? " ≈" : "")), bvEl("span", "", bvShortTime(b.timestamp, now)));
+  a.append(meta);
+  return a;
+}
+
+function bvWait(pending, next, href) { // count only: /api/status gives no types, so tiles are hollow
+  const box = bvEl(href ? "a" : "div", "bv-wait");
+  const label = pending ? bvTx(pending) + " wartend auf Block " + next : "Keine wartenden Transaktionen";
+  if (href) { box.href = href; box.setAttribute("aria-label", label + " – Block erzeugen"); }
+  else { box.setAttribute("role", "group"); box.setAttribute("aria-label", label); }
+  box.append(bvEl("span", "bv-h", "Wartend"));
+  const body = pending ? bvWaffle([], pending) : bvEl("span", "bv-waffle bv-empty", "keine");
+  box.append(body);
+  const meta = bvEl("span", "bv-meta");
+  meta.append(bvEl("span", "bv-count", pending + " Tx"), bvEl("span", "bv-wide", "→ Block " + next));
+  box.append(meta);
+  if (href) box.append(bvEl("span", "bv-act", "Block erzeugen →"));
+  return box;
+}
+
+function bvLegend(blocks) {
+  const used = new Set(blocks.flatMap((b) => Object.keys(b.types).filter((k) => b.types[k])));
+  const ul = bvEl("ul", "bv-legend");
+  ul.setAttribute("aria-label", "Legende");
+  for (const [k, l] of BV_TYPES) {
+    if (k === "other" && !used.has(k)) continue;
+    const li = bvEl("li");
+    li.append(bvEl("span", "bv-cell bv-c-" + k), document.createTextNode(l));
+    ul.append(li);
+  }
+  const li = bvEl("li");
+  li.append(bvEl("span", "bv-cell bv-c-pending"), document.createTextNode("wartend"));
+  ul.append(li);
+  return ul;
+}
+
+// blocks: [{height, timestamp, types:{data, notary, token, cert, other}}] newest first; pending: count (status.pending)
+let bvLastHeight = null, bvTimer = null;
+function renderBlockView(container, { blocks, pending, authority }) {
+  const now = new Date();
+  const newest = blocks.length ? blocks[0].height : -1;
+  const prev = bvLastHeight;
+  bvLastHeight = newest;
+  const chain = bvEl("ol", "bv-chain");
+  chain.setAttribute("aria-label", "Bestätigte Blöcke, neueste zuerst");
+  for (const b of blocks) { const li = bvEl("li"); li.append(bvBlock(b, now)); chain.append(li); }
+  if (prev !== null && newest > prev) chain.classList.add("bv-grown"); // CSS plays the slide-in once
+  const head = bvEl("div", "bv-head");
+  const title = bvEl("h2", "bv-title", "Letzte Blöcke");
+  title.id = "blockview-h";
+  head.append(title, bvLegend(blocks));
+  const scroll = bvEl("div", "bv-scroll");
+  scroll.append(bvWait(pending || 0, newest + 1, APP && pending > 0 && authority ? "#/new-block" : ""), chain);
+  container.classList.add("bv");
+  container.replaceChildren(head, scroll);
+}
+
+const bvCache = new Map(); // block hash -> types; blocks are immutable, so only new ones are fetched
+// api = app.js's api(path) helper (prefixes "/api/"). Returns the argument object for renderBlockView.
+async function loadBlockView(api, limit = 8) {
+  const [status, list] = await Promise.all([api("status"), api("blocks?limit=" + limit)]);
+  const blocks = await Promise.all(list.blocks.map(async (b) => {
+    if (!bvCache.has(b.hash)) bvCache.set(b.hash, b.tx_count ? bvTypesOf((await api("block/" + b.height)).txs) : {});
+    return { height: b.height, timestamp: b.timestamp, types: bvCache.get(b.hash) };
+  }));
+  const keep = new Set(list.blocks.map((b) => b.hash));
+  for (const h of bvCache.keys()) if (!keep.has(h)) bvCache.delete(h);
+  return { blocks, pending: status.pending, authority: status.authority };
+}
+const refreshBlockView = async (box) => renderBlockView(box, await loadBlockView(api));
+
 // One status-strip row: pill (word, never colour alone) + plain sentence + optional action link.
 function statusRow(kind, word, text, href, label) {
   const pill = el("span", { class: "pill " + kind }, word), txt = el("span", { class: "text" }, text);
@@ -764,9 +907,9 @@ async function dashboard() {
   const strip = el("section", { class: "status-strip", "aria-labelledby": "state-h" }, el("h2", { id: "state-h", class: "sr-only" }, "Zustand"), rows);
   const integrityDetail = el("span", {}, "wird geprüft …");
   const errors = el("div");
-  // Placeholder: the visual block view is built separately and goes into this container.
-  const blockview = el("section", { id: "blockview", "aria-labelledby": "blockview-h" }, el("h2", { id: "blockview-h" }, "Blöcke"),
-    el("div", { class: "blockview-slot" }));
+  const blockview = el("section", { id: "blockview", class: "card", "aria-labelledby": "blockview-h" });
+  try { await refreshBlockView(blockview); }
+  catch { blockview.replaceChildren(el("h2", { id: "blockview-h" }, "Letzte Blöcke"), el("p", { class: "hint" }, "Blockansicht nicht verfügbar.")); }
   const older = list.blocks.length && list.blocks[list.blocks.length - 1].height > 0
     ? el("p", {}, link("#/blocks/" + list.blocks[list.blocks.length - 1].height, "Ältere Blöcke →")) : "";
   const details = el("details", {}, el("summary", {}, "Technische Details"),
@@ -797,6 +940,12 @@ async function dashboard() {
       card("Letzter Block", s.latest ? time(s.latest.timestamp) : "–", true)),
     details,
   );
+  // Light refresh while the dashboard is shown: 2 requests + 1 per new block (types are cached by hash).
+  clearInterval(bvTimer);
+  bvTimer = setInterval(() => {
+    if (!blockview.isConnected) return clearInterval(bvTimer);
+    if (!document.hidden) refreshBlockView(blockview).catch(() => {});
+  }, 15000);
   const v = await api("validate");
   const ok = v.ok && s.database.integrity === "ok" && (!s.genesis_pinned || s.genesis_pinned === s.genesis_hash);
   overall.replaceWith(ok ? statusRow("ok", "In Ordnung", "Alles in Ordnung – " + v.blocks_checked + " Blöcke geprüft.")
@@ -884,6 +1033,7 @@ async function route(ev) {
     else a.removeAttribute("aria-current");
   }
   if (ev) setMenu(false, false);
+  clearInterval(bvTimer);
   document.body.classList.remove("setup");
   if (APP) api("status").then((s) => {
     const b = document.getElementById("pending-badge");

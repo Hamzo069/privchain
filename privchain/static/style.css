@@ -6,7 +6,8 @@
   --accent: #0f6b66; --accent-contrast: #ffffff; --accent-alt: #2e4fa0;
   --success: #1a7340; --warning: #8a5600; --danger: #b42318; --info: #1f5fa8;
   --mark-tile: #14807a; --mark-fg: #ffffff;
-  --cat-data: #2150c8; --cat-notary: #5c311f; --cat-token: #a8327a; --cat-cert: #1d7a22;
+  --cat-data: #2150c8; --cat-notary: #5c311f; --cat-token: #a8327a; --cat-cert: #1d7a22; --cat-other: #6b737d;
+  --bv-frame: #c4c9d0; --bv-edge: #d5dbe0; /* block card border and its solid "depth" edge */
   --tint: 11%;
   --accent-soft: color-mix(in srgb, var(--accent) var(--tint), var(--surface));
   --success-soft: color-mix(in srgb, var(--success) var(--tint), var(--surface));
@@ -32,7 +33,8 @@
     --accent: #4cc2b4; --accent-contrast: #062420; --accent-alt: #93adf2;
     --success: #5ec98c; --warning: #e3b04b; --danger: #f2877c; --info: #7fb2ec;
     --mark-tile: #14807a; --mark-fg: #ffffff;
-    --cat-data: #7f9ff0; --cat-notary: #f0904a; --cat-token: #eaa6d2; --cat-cert: #b8e6a0;
+    --cat-data: #7f9ff0; --cat-notary: #f0904a; --cat-token: #eaa6d2; --cat-cert: #b8e6a0; --cat-other: #8d97a1;
+    --bv-frame: #3a434b; --bv-edge: #2e363d;
     --tint: 16%;
     --shadow: 0 1px 2px rgb(0 0 0 / .4);
     --overlay-shadow: 0 12px 32px rgb(0 0 0 / .5);
@@ -257,8 +259,6 @@ details > form.panel { box-shadow: none; }
 .status-rows .pill { min-width: 118px; }
 .status-rows .text { flex: 1 1 200px; }
 .status-rows a { font-weight: 600; white-space: nowrap; }
-.blockview-slot { min-height: 128px; display: grid; place-items: center; border: 2px dashed var(--border); border-radius: var(--r-lg); }
-.blockview-slot:empty::before { content: "Platzhalter: Blockansicht"; color: var(--text-muted); font-size: var(--fs-sm); }
 .stats { margin-top: var(--sp-5); grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 @media (max-width: 600px) { .stats { grid-template-columns: 1fr 1fr; } .status-rows .pill { min-width: 0; } }
 #blockview { margin-top: var(--sp-5); }
@@ -271,3 +271,64 @@ details > form.panel { box-shadow: none; }
 .anchor h2 { margin-top: var(--sp-2); }
 .words { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; padding: 16px 16px 16px 40px;
          background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); font-family: var(--mono); font-size: 15px; }
+
+/* --- Block view (dashboard): one card per block, unit waffle = one tile per tx --------------- */
+.bv { --bv-card: 8rem; --bv-gap: 0.75rem; --bv-tile: 14px; --bv-tgap: 4px; color: var(--text); }
+.bv, .bv *, .bv *::before, .bv *::after { box-sizing: border-box; }
+.bv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 1.5rem; margin-bottom: 0.75rem; }
+.bv-title { margin: 0; }
+.bv-legend { display: flex; flex-wrap: wrap; gap: 0.375rem 1rem; list-style: none; margin: 0; padding: 0; font-size: 0.8125rem; color: var(--text-muted); }
+.bv-legend li { display: inline-flex; align-items: center; gap: 0.375rem; }
+
+/* Row: newest block sits next to the waiting box; overflow scrolls sideways with snap (order = time, never wraps). */
+.bv-scroll { display: flex; gap: var(--bv-gap); overflow-x: auto; padding: 0.25rem 0.5rem 1rem 2px;
+  scroll-snap-type: x mandatory; scroll-padding-inline-start: calc(var(--bv-card) + var(--bv-gap) + 8px); } /* +8px keeps the focus ring clear of the sticky box */
+.bv-chain { display: flex; gap: var(--bv-gap); list-style: none; margin: 0; padding: 0; }
+.bv-chain > li { position: relative; scroll-snap-align: start; flex: none; }
+.bv-chain > li + li::before { /* chain link between blocks */
+  content: ""; position: absolute; top: 50%; left: calc(-1 * var(--bv-gap)); width: var(--bv-gap); border-top: 2px solid var(--bv-frame); }
+
+.bv-block, .bv-wait { display: flex; flex-direction: column; gap: 0.5rem; width: var(--bv-card); flex: none;
+  padding: 0.625rem; border-radius: 6px; text-decoration: none; color: var(--text); }
+.bv-block { background: var(--surface); border: 1px solid var(--bv-frame); box-shadow: 3px 3px 0 var(--bv-edge); }
+.bv-chain > li:first-child .bv-block { border-top: 3px solid var(--accent); padding-top: calc(0.625rem - 2px); }
+a.bv-wait:hover, .bv-block:hover { border-color: var(--text-muted); }
+.bv-block:focus-visible, a.bv-wait:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* Waiting box: dashed = not yet sealed. Sticky so it stays in view; its bg hides cards scrolling underneath. */
+.bv-wait { position: sticky; left: 0; z-index: 1; background: var(--surface); border: 1px dashed var(--text-muted); }
+.bv-wait::after { /* covers the gap so scrolled cards disappear cleanly under the waiting box */
+  content: ""; position: absolute; top: -1px; bottom: -1px; left: 100%; width: calc(var(--bv-gap) + 1px); background: var(--surface); }
+.bv-wait::before { /* dashed hand-over line into the chain */ content: ""; position: absolute; top: 50%; left: 100%; width: var(--bv-gap); z-index: 1;
+  border-top: 2px dashed var(--text-muted); }
+
+.bv-h { font-weight: 600; font-size: 0.875rem; white-space: nowrap; }
+.bv-meta { display: flex; justify-content: space-between; gap: 0.25rem; font-size: 0.75rem; color: var(--text-muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bv-act { font-size: var(--fs-xs); font-weight: 600; color: var(--accent); }
+.bv-meta > :first-child { color: var(--text); font-weight: 600; }
+
+.bv-waffle { display: grid; grid-template-columns: repeat(5, var(--bv-tile)); grid-auto-rows: var(--bv-tile);
+  gap: var(--bv-tgap); align-content: start;
+  height: calc(4 * var(--bv-tile) + 3 * var(--bv-tgap)); }
+.bv-empty { display: grid; place-items: center; grid-template-columns: none; grid-auto-rows: auto; align-content: center; border: 1px dashed var(--bv-frame);
+  border-radius: 4px; font-size: 0.75rem; color: var(--text-muted); }
+
+/* Category = colour + shape (works without colour vision and in grayscale print). */
+.bv-cell { display: inline-block; width: var(--bv-tile); height: var(--bv-tile); flex: none; }
+.bv-legend .bv-cell { width: 12px; height: 12px; }
+.bv-c-data   { background: var(--cat-data); border-radius: 2px; }                                   /* square   */
+.bv-c-notary { background: var(--cat-notary); border-radius: 50%; }                                 /* circle   */
+.bv-c-token  { background: var(--cat-token); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); } /* diamond  */
+.bv-c-cert   { background: var(--cat-cert); clip-path: polygon(50% 0, 100% 100%, 0 100%); }          /* triangle */
+.bv-c-other  { background: var(--cat-other); border-radius: 2px; transform: scale(0.6); }            /* small square */
+.bv-c-pending { border: 1.5px dashed var(--text-muted); border-radius: 2px; }                            /* hollow: type unknown */
+
+/* New block: chain slides right out from under the waiting box, newest card settles in. */
+@keyframes bv-shift { from { transform: translateX(calc(-1 * (var(--bv-card) + var(--bv-gap)))); } }
+@keyframes bv-in { from { opacity: 0; transform: scale(0.9); } }
+.bv-grown { animation: bv-shift 0.6s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.bv-grown > li:first-child .bv-block { animation: bv-in 0.6s ease-out; }
+@media (prefers-reduced-motion: reduce) { .bv-grown, .bv-grown .bv-block { animation: none; } }
+@media (max-width: 480px) { .bv-wide { display: none; }
+  .bv { --bv-card: 6.75rem; --bv-gap: 0.5rem; --bv-tile: 11px; --bv-tgap: 3px; } }
