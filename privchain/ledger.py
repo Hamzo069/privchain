@@ -1,4 +1,5 @@
-"""Token ledger: balances derived by replaying the chain. Nothing here is stored – the blocks are the truth.
+"""Chain state (token balances, certificates) derived by replaying the chain. Nothing here is stored –
+the blocks are the truth.
 
 Rules (checked for every block, so double spends or overdrafts can never become valid):
   token_create  {symbol, name, supply, to}   symbol must be new; the whole fixed supply goes to `to`.
@@ -7,6 +8,9 @@ Rules (checked for every block, so double spends or overdrafts can never become 
                                              With `change`, the REST of the signer's balance moves to that
                                              (fresh) address, so the old address ends up empty and is never
                                              reused – the same privacy idea as Bitcoin's change outputs.
+  cert_issue    {digest}                     an issuer commits to a certificate by its fingerprint only –
+                                             no name or content on chain. Each fingerprint exists once.
+  cert_revoke   {cert}                       revokes a cert_issue tx; only its original issuer (same key) may.
 shortcut: the ledger is rebuilt from genesis on each use (O(chain)); add a cached state table when chains get large.
 """
 import re
@@ -57,15 +61,36 @@ def _validate_transfer(p):
         _addr(p["change"], "change")
 
 
+def _hex64(v, what):
+    if not isinstance(v, str) or len(v) != 64 or any(c not in "0123456789abcdef" for c in v):
+        raise txm.TxError(f"{what} must be 64 lowercase hex characters")
+
+
+@txm.register_type("cert_issue")
+def _validate_cert_issue(p):
+    if not isinstance(p, dict) or set(p) != {"digest"}:
+        raise txm.TxError('cert_issue payload must be {"digest": …}')
+    _hex64(p["digest"], "digest")
+
+
+@txm.register_type("cert_revoke")
+def _validate_cert_revoke(p):
+    if not isinstance(p, dict) or set(p) != {"cert"}:
+        raise txm.TxError('cert_revoke payload must be {"cert": <issue tx id>}')
+    _hex64(p["cert"], "cert")
+
+
 class Ledger:
     def __init__(self):
         self.balances = defaultdict(int)   # (symbol, address) -> amount
         self.tokens = {}                   # symbol -> {name, supply, created_tx}
+        self.certs = {}                    # digest -> {tx, issuer, revoked_by}
+        self.cert_ids = {}                 # issue tx id -> digest
 
     def copy(self) -> "Ledger":
         c = Ledger()
         c.balances.update(self.balances)
-        c.tokens = dict(self.tokens)
+        c.tokens, c.certs, c.cert_ids = dict(self.tokens), dict(self.certs), dict(self.cert_ids)
         return c
 
     def apply(self, t: dict) -> None:
@@ -90,6 +115,21 @@ class Ledger:
             if "change" in p:
                 rest = self.balances.pop((sym, sender))
                 self.balances[(sym, p["change"])] += rest
+        elif t["type"] == "cert_issue":
+            if p["digest"] in self.certs:
+                raise LedgerError("this certificate was already issued")
+            self.certs[p["digest"]] = {"tx": t["id"], "issuer": txm.address(t["sender"]), "revoked_by": None}
+            self.cert_ids[t["id"]] = p["digest"]
+        elif t["type"] == "cert_revoke":
+            digest = self.cert_ids.get(p["cert"])
+            if digest is None:
+                raise LedgerError("unknown certificate")
+            cert = self.certs[digest]
+            if cert["issuer"] != txm.address(t["sender"]):
+                raise LedgerError("only the issuer can revoke a certificate")
+            if cert["revoked_by"]:
+                raise LedgerError("certificate already revoked")
+            self.certs[digest] = {**cert, "revoked_by": t["id"]}  # new dict: copies stay independent
 
     def balance(self, symbol: str, address: str) -> int:
         return self.balances.get((symbol, address), 0)

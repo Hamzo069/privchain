@@ -49,6 +49,13 @@ Die Software baut **keine einzige ausgehende Verbindung** auf.
   Zusammenhänge erraten. Abhilfe wären vertrauliche Beträge (Nr. 9 auf der Liste).
 - Kein Geldwert und keine Börse. Mit einem einzigen Node ist der Betreiber die alleinige Instanz.
 
+## Zertifikate
+- Kein Klartext in der Kette: nur `SHA-256(Domäne ‖ kanonischer Inhalt mit 128-Bit-Zufall)`. Ohne die Zertifikats-Datei
+  lässt sich weder der Inhalt ermitteln noch ein vermuteter Name bestätigen.
+- Alle Zertifikate eines Ausstellers sind über die Aussteller-Adresse verknüpfbar. Das ist gewollt (Zuordenbarkeit).
+- Wer die Zertifikats-Datei hat, kennt Name und Inhalt. Sie ist so vertraulich wie ein Papierzertifikat.
+- Ein Angreifer kann einen beliebigen Ausstellernamen eintragen. Schutz bietet nur der Abgleich der Aussteller-Adresse.
+
 ## Wiederherstellungs-Wörter
 - Sie sind ein vollwertiger Schlüssel. Wer sie sieht, kann alle abgeleiteten Schlüssel nutzen. Sie werden nie im
   Klartext gespeichert (nur im verschlüsselten Wallet) und nur nach Passworteingabe angezeigt.

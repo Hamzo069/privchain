@@ -95,7 +95,7 @@ def validate_block(b: dict, prev: dict | None, consensus: Consensus, now: int | 
                 trial.apply(t)
             except LedgerError as e:
                 raise ValidationError(f"block {h['height']}: {e}") from None
-        ledger.balances, ledger.tokens = trial.balances, trial.tokens
+        ledger.__dict__.update(trial.__dict__)  # adopt the new state only if the whole block is valid
     if seen_tx_ids is not None:
         seen_tx_ids |= ids
 

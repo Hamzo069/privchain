@@ -172,6 +172,28 @@ class AppApiTest(unittest.TestCase):
         self.assertIsNotNone(self.req("POST", "/api/settings")[1]["last_auto_backup"])
         self.assertIsNone(self.req("POST", "/api/settings", {"auto_backup_dir": ""})[1]["auto_backup_dir"])
 
+    def test_cert_flow(self):
+        self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})
+        pw = {"wallet_password": "walletpass1"}
+        st, r = self.req("POST", "/api/cert/issue", {"issuer_name": "Verein", "title": "Kurs/../bestanden",
+                                                     "holder": "Max", "details": "", **pw})
+        self.assertEqual(st, 200, r)
+        js, pdf = map(Path, r["paths"])
+        self.assertTrue(js.parent == pdf.parent == Path(r["folder"]))               # no path traversal
+        self.assertTrue(pdf.read_bytes().startswith(b"%PDF"))
+        doc = json.loads(js.read_text(encoding="utf-8"))
+        self.assertEqual(self.req("POST", "/api/cert/verify", {"doc": doc})[1]["status"], "unknown")  # not in a block yet
+        self.req("POST", "/api/block", {"node_password": "nodepass1"})
+        self.assertEqual(self.req("POST", "/api/cert/verify", {"doc": doc})[1]["status"], "valid")
+        self.assertEqual(self.req("POST", "/api/cert/verify", {"doc": "nonsense"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/cert/issued")[1]["certs"][0]["status"], "valid")
+        self.assertEqual(self.req("POST", "/api/cert/revoke", {"tx": doc["tx"], **pw})[0], 200)
+        self.req("POST", "/api/block", {"node_password": "nodepass1"})
+        self.assertEqual(self.req("POST", "/api/cert/verify", {"doc": doc})[1]["status"], "revoked")
+        self.assertEqual(self.req("POST", "/api/cert/issue", {"issuer_name": "", "title": "t", "holder": "h", **pw})[0], 400)
+        st, bk = self.req("POST", "/api/backup")
+        self.assertTrue((Path(bk["path"]) / "certs").exists())                     # issued copies are backed up
+
     def test_write_protection(self):
         body = {"node_password": "nodepass1", "wallet_password": "walletpass1"}
         self.assertEqual(self.req("POST", "/api/init", body, token=None)[0], 403)

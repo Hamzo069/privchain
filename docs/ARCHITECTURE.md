@@ -66,6 +66,8 @@ Genesis-Hash mit dem in `node.json` gepinnten Wert.
 | `notary` | `{"sha256": <64 hex>}` | Existenznachweis einer Datei. Bewusst ohne Name und Größe. |
 | `token_create` | `{"symbol", "name", "supply", "to"}` | Token mit fester Menge, alles an `to` |
 | `transfer` | `{"token", "to", "amount"[, "change"]}` | Überweisung vom Signierer. Mit `change` wandert der Rest auf eine neue Adresse. |
+| `cert_issue` | `{"digest": <64 hex>}` | Zertifikat registrieren (nur Fingerabdruck mit Zufallswert) |
+| `cert_revoke` | `{"cert": <tx id>}` | Widerruf, nur durch denselben Aussteller-Schlüssel |
 
 ### Zustand (Ledger)
 `ledger.py` berechnet Kontostände durch Nachspielen aller Blöcke. Gespeichert wird kein Zustand, die Blöcke sind die

@@ -75,6 +75,23 @@ class CliExplorerTest(unittest.TestCase):
         self.assertEqual(self.cli("token", "receive"), 0)
         self.assertEqual(self.cli("validate"), 0)
 
+    def test_cli_cert_verify(self):
+        from privchain import certs
+        from privchain.chain import Blockchain
+        from privchain.storage import SQLiteStorage
+        from privchain.wallet import Wallet
+        dd = DataDir(self.dd)
+        store = SQLiteStorage(dd.db)
+        doc = certs.issue(Blockchain(store), Wallet.load(dd.user_wallet, "wallet-password"), dd.certs, "V", "Kurs", "Max")
+        store.close()
+        f = Path(self._tmp.name) / "cert.json"
+        f.write_text(json.dumps(doc))
+        self.assertEqual(self.cli("cert", "verify", str(f)), 3)   # not in a block yet
+        self.assertEqual(self.cli("block", "create"), 0)
+        self.assertEqual(self.cli("cert", "verify", str(f)), 0)
+        f.write_text("{broken")
+        self.assertEqual(self.cli("cert", "verify", str(f)), 1)
+
     def test_cli_rejects_reinit(self):
         self.assertEqual(self.cli("init"), 1)
 

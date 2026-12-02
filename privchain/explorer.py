@@ -18,7 +18,7 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, anchor, node, report, tokens, updater
+from . import __version__, anchor, certs, node, report, tokens, updater
 from . import tx as txm
 from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
@@ -167,6 +167,8 @@ class WriteApi:
                   "/api/words/recover": self.words_recover,
                   "/api/token/create": self.token_create, "/api/token/send": self.token_send,
                   "/api/token/receive": self.token_receive, "/api/token/balances": self.token_balances,
+                  "/api/cert/issue": self.cert_issue, "/api/cert/revoke": self.cert_revoke,
+                  "/api/cert/verify": self.cert_verify, "/api/cert/issued": self.cert_issued,
                   "/api/settings": self.settings, "/api/update/check": self.update_check,
                   "/api/update/install": self.update_install}.get(path)
             if fn is None:
@@ -266,7 +268,7 @@ class WriteApi:
             raise anchor.AnchorError("file is neither notarized nor anchored")
         name = (b.get("name") or "").strip()
         # the original file name only ends up in the user's own folder and report; never sent anywhere
-        stem = "".join(c for c in name if c.isalnum() or c in " ._-()")[:120].strip(" .") or h[:16]
+        stem = _safe_name(name, h[:16])
         self.export_dir.mkdir(parents=True, exist_ok=True)
         pdf = self.export_dir / f"{stem} - Nachweis.pdf"
         pdf.write_bytes(report.proof_report(name, h, records, info, info and info.get("verification"), chain_valid))
@@ -303,6 +305,42 @@ class WriteApi:
         wallet, s = self._wallet_and_store(b)
         try:
             return {"tokens": tokens.balances(s, wallet)}
+        finally:
+            s.close()
+
+    # -- certificates ---------------------------------------------------------------
+    def cert_issue(self, b):
+        wallet, s = self._wallet_and_store(b)
+        try:
+            doc = certs.issue(Blockchain(s), wallet, self.dd.certs, _str(b, "issuer_name"), _str(b, "title"),
+                              _str(b, "holder"), b.get("details") or "")
+        finally:
+            s.close()
+        self.export_dir.mkdir(parents=True, exist_ok=True)
+        stem = _safe_name(f"Zertifikat {doc['content']['title']} - {doc['content']['holder']}", doc["tx"][:16])
+        paths = [self.export_dir / f"{stem}.json", self.export_dir / f"{stem}.pdf"]
+        paths[0].write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        paths[1].write_bytes(certs.certificate_pdf(doc))
+        return {"tx": doc["tx"], "paths": [str(p) for p in paths], "folder": str(self.export_dir)}
+
+    def cert_revoke(self, b):
+        wallet, s = self._wallet_and_store(b)
+        try:
+            return {"id": certs.revoke(Blockchain(s), wallet, _str(b, "tx"))["id"]}
+        finally:
+            s.close()
+
+    def cert_verify(self, b):
+        s = self._store()
+        try:
+            return certs.verify(s, b.get("doc"))
+        finally:
+            s.close()
+
+    def cert_issued(self, b):
+        s = self._store()
+        try:
+            return {"certs": certs.issued_list(s, self.dd.certs)}
         finally:
             s.close()
 
@@ -417,6 +455,11 @@ class WriteApi:
         path = updater.download_verified(self._pending_update)
         self.on_install(path)
         return {"installing": self._pending_update["latest"]}
+
+
+def _safe_name(name: str, fallback: str) -> str:
+    """File name for the user's own folder: no path separators or traversal."""
+    return "".join(c for c in name if c.isalnum() or c in " ._-()")[:120].strip(" .") or fallback
 
 
 def _str(body, name) -> str:

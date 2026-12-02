@@ -213,6 +213,82 @@ async function tokensPage() {
   view.replaceChildren(...parts);
 }
 
+// --- Certificates ---------------------------------------------------------------------------
+function certResult(r) {
+  if (r.status === "unknown")
+    return msg(false, "✗ Nicht in dieser Blockchain registriert. Die Datei wurde verändert, ist gefälscht oder wartet noch auf den nächsten Block.");
+  const c = r.content;
+  const head = r.status === "valid"
+    ? msg(r.issuer_matches_file, "✓ Gültig – unverändert, nicht widerrufen, registriert am " + time(r.issued_at) + "." +
+        (r.issuer_matches_file ? "" : " ACHTUNG: Die Aussteller-Adresse in der Datei stimmt nicht mit der Blockchain überein."))
+    : msg(false, "✗ Widerrufen am " + time(r.revoked_at) + ".");
+  return el("div", { class: "result" }, head, kv([
+    ["Titel", c.title], ["Ausgestellt für", c.holder], ["Details", c.details || "–"],
+    ["Aussteller (Selbstangabe)", c.issuer_name], ["Aussteller-Adresse", link("#/address/" + r.issuer, r.issuer)],
+    ["Registriert in Block", link("#/block/" + r.block_height, String(r.block_height))],
+  ]), el("p", { class: "hint" }, "Verlässlich ist die Aussteller-Adresse – sofern du sie aus einer vertrauenswürdigen Quelle kennst. Der Name ist eine Selbstangabe."));
+}
+
+async function certsPage() {
+  const pw = { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true };
+  // verify
+  const input = el("input", { type: "file", id: "certfile", accept: ".json,application/json" });
+  const drop = el("label", { class: "drop", for: "certfile" }, el("strong", {}, "Zertifikats-Datei (.json) auswählen oder hierher ziehen"), input);
+  const vout = el("div");
+  const check = async (file) => {
+    if (!file) return;
+    try {
+      if (file.size > 64 * 1024) throw new Error("Datei zu groß für ein Zertifikat.");
+      vout.replaceChildren(certResult(await post("cert/verify", { doc: JSON.parse(await file.text()) })));
+    } catch (e) { vout.replaceChildren(msg(false, "Fehler: " + e.message)); }
+  };
+  input.addEventListener("change", () => check(input.files[0]));
+  drop.addEventListener("dragover", (ev) => { ev.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (ev) => { ev.preventDefault(); drop.classList.remove("over"); check(ev.dataTransfer.files[0]); });
+  // issued list
+  const issued = (await post("cert/issued")).certs;
+  const list = el("table", {}, el("tr", {}, el("th", {}, "Titel"), el("th", {}, "Für"), el("th", {}, "Datum"), el("th", {}, "Status"), el("th", {}, "")));
+  for (const c of issued) {
+    const cell = el("td");
+    if (c.status === "valid") {
+      const out = el("div");
+      const btn = el("button", {}, "Widerrufen");
+      btn.addEventListener("click", () => cell.replaceChildren(form([pw], "Endgültig widerrufen", async (v) => {
+        await post("cert/revoke", { tx: c.tx, wallet_password: v.wallet_password });
+        return el("span", {}, "Widerruf wartet auf den nächsten Block. · ", link("#/new-block", "Block erzeugen →", ""));
+      }), out));
+      cell.append(btn);
+    }
+    list.append(el("tr", {}, el("td", {}, c.title), el("td", {}, c.holder), el("td", {}, c.issued),
+      el("td", {}, { valid: "gültig", revoked: "widerrufen", unknown: "wartet auf Block" }[c.status]), cell));
+  }
+  view.replaceChildren(
+    el("h1", {}, "Zertifikate"),
+    el("p", {}, "Signierte Bescheinigungen, die jeder mit Zugriff auf diese Blockchain prüfen kann. In der Blockchain steht nur ein " +
+      "Fingerabdruck – Namen und Inhalte stehen ausschließlich in der Zertifikats-Datei des Empfängers."),
+    el("h2", {}, "Prüfen"), drop, vout,
+    el("h2", {}, "Ausstellen"),
+    form([
+      { name: "issuer_name", type: "text", label: "Aussteller (z. B. Verein, Schule, dein Name)", required: true },
+      { name: "title", type: "text", label: "Titel (z. B. Erste-Hilfe-Kurs bestanden)", required: true },
+      { name: "holder", type: "text", label: "Ausgestellt für", required: true },
+      { name: "details", type: "textarea", label: "Details (optional)", hint: "Keine sensiblen Daten nötig – nur was auf dem Zertifikat stehen soll." },
+      pw,
+    ], "Zertifikat ausstellen", async (v, f) => {
+      const r = await post("cert/issue", { issuer_name: v.issuer_name, title: v.title, holder: v.holder, details: v.details,
+        wallet_password: v.wallet_password });
+      clearPasswords(f);
+      const out = el("div");
+      return el("div", {}, el("p", {}, "Ausgestellt. Gib dem Empfänger beide Dateien: " + r.paths.join(" · ")),
+        el("div", { class: "actions" }, link("#/new-block", "Jetzt Block erzeugen →", ""),
+          actionButton("Ordner öffnen", false, out, () => post("anchor/open-folder"))), out);
+    }),
+    el("h2", {}, "Von dir ausgestellt"),
+    issued.length ? el("div", { class: "wrap" }, list) : el("p", {}, "Noch keine."),
+  );
+}
+
 async function addressPage(addr) {
   const r = await api("address/" + addr);
   view.replaceChildren(el("h1", {}, "Adresse"), el("p", { class: "mono" }, r.address),
@@ -630,6 +706,9 @@ async function txPage(id) {
     ]),
     el("h2", {}, "Payload"),
     r.notary_sha256 ? kv([["Notarisierter Fingerabdruck (SHA-256)", el("span", { class: "mono" }, r.notary_sha256)]]) :
+    t.type === "cert_issue" ? kv([["Zertifikat registriert", "Fingerabdruck " + t.payload.digest],
+      ["Aussteller-Adresse", link("#/address/" + r.sender_address, r.sender_address)]]) :
+    t.type === "cert_revoke" ? kv([["Widerruf von", link("#/tx/" + t.payload.cert, t.payload.cert)]]) :
     r.token && t.type === "token_create" ? kv([["Neuer Token", r.token.symbol + " – " + r.token.name],
       ["Gesamtmenge", fmtNum(r.token.supply)], ["An", link("#/address/" + r.token.to, r.token.to)]]) :
     r.token ? kv([["Token", r.token.token], ["Menge", fmtNum(r.token.amount)],
@@ -651,6 +730,7 @@ async function route() {
     else if (parts[0] === "tx" && parts[1]) await txPage(parts[1]);
     else if (parts[0] === "files") await filesPage();
     else if (parts[0] === "tokens") await tokensPage();
+    else if (APP && parts[0] === "certs") await certsPage();
     else if (parts[0] === "address" && parts[1]) await addressPage(parts[1]);
     else if (APP && parts[0] === "new-tx") newTxPage();
     else if (APP && parts[0] === "new-block") await newBlockPage();

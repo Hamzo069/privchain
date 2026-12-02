@@ -189,6 +189,28 @@ def cmd_token(dd: DataDir, a):
             print("no tokens")
 
 
+def cmd_cert_verify(dd: DataDir, a):
+    from . import certs
+    try:
+        doc = json.loads(Path(a.file).read_text(encoding="utf-8"))
+    except ValueError:
+        raise CliError("not a certificate file (invalid JSON)") from None
+    r = certs.verify(open_chain(dd).store, doc)
+    if r["status"] == "unknown":
+        print("NOT registered in this chain – changed, forged, or not yet in a block")
+        return 3
+    c = r["content"]
+    print(f"{c['title']} – {c['holder']}\nissuer: {c['issuer_name']} (self-declared), address {r['issuer']}")
+    print(f"registered in block {r['block_height']} at {fmt_time(r['issued_at'])}")
+    if not r["issuer_matches_file"]:
+        print("WARNING: issuer address in the file does not match the chain")
+    if r["status"] == "revoked":
+        print(f"REVOKED at {fmt_time(r['revoked_at'])}")
+        return 4
+    print("VALID")
+    return 0
+
+
 def cmd_tx_show(dd: DataDir, a):
     found = open_chain(dd).store.get_tx(a.id)
     if not found:
@@ -370,6 +392,11 @@ def build_parser() -> argparse.ArgumentParser:
     tb = tk.add_parser("balance", help="show own balances")
     for sp in (tc, ts, tr, tb):
         sp.set_defaults(fn=cmd_token)
+
+    ce = sub.add_parser("cert", help="certificates").add_subparsers(dest="sub", required=True)
+    cv = ce.add_parser("verify", help="check a certificate .json file (exit 0 valid, 3 unknown, 4 revoked)")
+    cv.add_argument("file")
+    cv.set_defaults(fn=cmd_cert_verify)
 
     bl = sub.add_parser("block", help="blocks").add_subparsers(dest="sub", required=True)
     bl.add_parser("create", help="produce a block from pending transactions").set_defaults(fn=cmd_block_create)
