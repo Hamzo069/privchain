@@ -294,6 +294,26 @@ Datenschutz und Grenzen:
   eine Selbstangabe, verlässlich ist die **Aussteller-Adresse**, wenn man sie aus vertrauenswürdiger Quelle kennt.
 - Prüfen kann nur, wer Zugriff auf diese Blockchain hat. Ohne Netzwerk bist das nur du (bzw. wer eine Kopie deiner Kette bekommt).
 
+## Externe Apps (z. B. CIVITAS)
+
+Andere Programme auf demselben PC können Zertifikate ausstellen und Dateien notarisieren. In den Einstellungen einen
+**API-Schlüssel** erzeugen (wird nur einmal angezeigt, neu erzeugen ersetzt ihn, löschen stoppt die Schnittstelle).
+Dann läuft ein Server nur auf `http://127.0.0.1:8766` (Port in `node.json` als `ext_port`). Jede Anfrage braucht
+`Authorization: Bearer pck_…`, Bodies sind JSON. Schreiben geht nur bei aktivem Entwicklermodus mit gemerktem
+Wallet-Passwort, sonst `423 {"error": "locked"}`.
+
+| Anfrage | Body | Antwort |
+|---|---|---|
+| `GET /ext/v1/status` | – | `{version, height, genesis, wallet_ready, node_ready, auto_blocks}` |
+| `POST /ext/v1/cert/issue` | `{title, holder, details?, issuer_name?}` | `{tx, doc}` (keine Dateien in „Nachweise“) |
+| `POST /ext/v1/cert/revoke` | `{tx}` | `{id}` |
+| `POST /ext/v1/cert/verify` | `{doc}` | wie `privchain cert verify` (`status`: valid/revoked/unknown) |
+| `POST /ext/v1/notarize` | `{sha256, bitcoin?}` | `{id, bitcoin?: {state: pending/error, …}}` |
+| `GET /ext/v1/notary/<sha256>` | – | `{found, confirmed, height, time, tx, bitcoin}` |
+
+Neue Einträge zählen erst nach dem nächsten Block. Dafür gibt es **automatische Blöcke** (Einstellung `auto_blocks`):
+jede Minute ein Block, wenn Transaktionen warten, dieser PC der Ersteller ist und das Node-Passwort gemerkt ist.
+
 ## Token (Lernwährung, kein echter Geldwert)
 
 | Aktion | App (Seite **Token**) | Kommandozeile |

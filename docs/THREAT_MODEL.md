@@ -88,6 +88,17 @@ lesen. Python kann Zeichenketten nicht sicher überschreiben, Kopien können bis
 RAM bleiben (auch nach „Sperren“). Deshalb: nur zum Entwickeln und Testen, nicht mit echten Werten, und vor dem
 Verlassen des Rechners sperren.
 
+## API-Schlüssel für externe Apps und automatische Blöcke (ab 1.10)
+Ein in den Einstellungen erzeugter API-Schlüssel (`pck_…`) öffnet eine kleine Schnittstelle nur auf `127.0.0.1`
+(Standard-Port 8766). Die App speichert nur den SHA-256 des Schlüssels, angezeigt wird er genau einmal. **Ehrliches
+Risiko:** Jedes Programm **auf diesem PC**, das den Schlüssel kennt, kann, solange der Entwicklermodus mit gemerktem
+Wallet-Passwort aktiv ist, ohne weitere Rückfrage Zertifikate ausstellen und widerrufen und Datei-Hashes notarisieren.
+Ohne gemerktes Passwort antwortet die Schnittstelle bei Schreibaktionen nur mit „locked“; Passwörter nimmt sie nie an.
+Aus dem Netz ist sie nicht erreichbar (nur Loopback, Host-Prüfung, kein CORS). Malware mit Benutzerrechten kann den
+Schlüssel aus der Konfiguration der externen App lesen (Risiko 5). Löschen des Schlüssels beendet den Server sofort,
+neu erzeugen macht den alten ungültig. **Automatische Blöcke** erzeugt die App nur, wenn die Einstellung an ist, dieser
+Rechner der Ersteller ist und das Node-Passwort im Entwicklermodus gemerkt ist, höchstens einmal pro Minute.
+
 ## Wiederherstellungs-Wörter
 - Sie sind ein vollwertiger Schlüssel. Wer sie sieht, kann alle abgeleiteten Schlüssel nutzen. Sie werden nie im
   Klartext gespeichert (nur im verschlüsselten Wallet) und nur nach Passworteingabe angezeigt. Beim Ersteller sind

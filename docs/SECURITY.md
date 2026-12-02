@@ -28,7 +28,9 @@
   kompromittieren und zusätzlich ≥ 2^68 Hashes rechnen. Ein eigener Bitcoin-Node wäre stärker, aber für einen
   Privat-PC unverhältnismäßig.
 - **Schreib-API nur für die eigene App:** Der Token entsteht bei jedem App-Start neu und existiert nur im App-Fenster.
-  Der Explorer aus der CLI bleibt nur lesend. Dauerhafte API-Schlüssel für fremde Programme kommen erst mit Bedarf.
+  Der Explorer aus der CLI bleibt nur lesend.
+- **API-Schlüssel für externe Apps (ab 1.10):** nur Loopback, nur SHA-256 gespeichert, schreibt nur mit gemerktem
+  Wallet-Passwort (Entwicklermodus). Siehe THREAT_MODEL.md.
 - **Entwicklermodus (ab 1.9):** Bequemlichkeit gegen Sicherheit, bewusst als Opt-in. Siehe THREAT_MODEL.md.
 - **Update-Signaturschlüssel in GitHub Actions:** bequem, aber wer das GitHub-Konto übernimmt, kann Updates signieren.
   Gegenmaßnahmen (ab 1.8.1): Der private Schlüssel `UPDATE_SIGNING_KEY` wird nur in **einem** eigenen Signier-Job

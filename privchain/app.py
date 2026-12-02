@@ -65,6 +65,11 @@ def _backup_loop(write: WriteApi) -> None:
         time.sleep(3600)
 
 
+def _auto_block_loop(write: WriteApi, stop: threading.Event) -> None:
+    while not stop.wait(60):
+        write.auto_block_step()  # never raises; the last error is shown in settings
+
+
 def main() -> int:
     home = app_home()
     dd = DataDir(home / "data")
@@ -80,6 +85,9 @@ def main() -> int:
     srv = make_server(dd, port=0, write=write, token=token)  # port 0: free random port
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=_backup_loop, args=(write,), daemon=True).start()
+    stop = threading.Event()
+    threading.Thread(target=_auto_block_loop, args=(write, stop), daemon=True).start()
+    write.ext_sync()  # external-app API only while a key exists; a busy port is shown in its status
     url = f"http://127.0.0.1:{srv.server_address[1]}/?app={token}"
     try:
         import webview  # pywebview
@@ -93,6 +101,9 @@ def main() -> int:
     else:
         webview.create_window("PrivChain", url, width=1200, height=850, min_size=(420, 500))
         webview.start(private_mode=True)  # no persistent browser profile / cookies
+    stop.set()
+    with write.lock:  # let a running write finish
+        write.ext_stop()
     write.network.stop()
     srv.shutdown()
     return 0

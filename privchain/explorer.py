@@ -9,9 +9,11 @@ Security properties:
     preflight, which this server never grants -> no CSRF from other websites.
   * no external resources (strict CSP), no cookies, no logging of request details
 """
+import hashlib
 import hmac
 import json
 import re
+import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -168,6 +170,8 @@ class WriteApi:
         # shortcut: Python strings can't be wiped securely (copies may linger in RAM until overwritten),
         # upgrade to an OS keyring or mlock'ed bytearray if dev mode is ever offered to end users.
         self._dev = {"wallet_password": None, "node_password": None}
+        self._ext_srv, self._ext_error = None, None  # loopback server for external apps (privchain.extapi)
+        self._auto = {"last_run": None, "last_block": None, "last_error": None}
 
     def handle(self, path: str, body: dict):
         # network actions can take a minute over Tor and lock internally only while writing
@@ -192,7 +196,8 @@ class WriteApi:
                   "/api/settings": self.settings, "/api/update/check": self.update_check,
                   "/api/update/install": self.update_install, "/api/password": self.password,
                   "/api/dev/enable": self.dev_enable, "/api/dev/lock": self.dev_lock,
-                  "/api/dev/status": self.dev_status}.get(path)
+                  "/api/dev/status": self.dev_status, "/api/extkey/status": self.extkey_status,
+                  "/api/extkey/create": self.extkey_create, "/api/extkey/delete": self.extkey_delete}.get(path)
             return self._call(fn, body) if fn else (404, {"error": "not found"})
 
     @staticmethod
@@ -244,6 +249,73 @@ class WriteApi:
         if self._dev[name] is not None:
             self._dev[name] = new
         return {"changed": which}
+
+    # -- API key for external apps (see privchain/extapi.py) ----------------------------
+    def extkey_status(self, b):
+        cfg = self.dd.config()
+        port = self._ext_srv.server_address[1] if self._ext_srv else cfg.get("ext_port", 8766)
+        return {"exists": bool(cfg.get("ext_key_sha256")), "created": cfg.get("ext_key_created"), "port": port,
+                "running": self._ext_srv is not None, "error": self._ext_error, "auto_blocks": self._auto_status()}
+
+    def extkey_create(self, b):
+        """New key, shown once; replaces (invalidates) any previous key. Only its SHA-256 is stored."""
+        key = "pck_" + secrets.token_urlsafe(32)
+        self.dd.update_config(ext_key_sha256=hashlib.sha256(key.encode()).hexdigest(),
+                              ext_key_created=int(time.time()), ext_port=self.dd.config().get("ext_port", 8766))
+        self.ext_sync()
+        return {"key": key}
+
+    def extkey_delete(self, b):
+        self.dd.update_config(ext_key_sha256=None, ext_key_created=None)
+        self.ext_sync()
+        return self.extkey_status(b)
+
+    def ext_sync(self):
+        """Run the external-app server exactly while a key exists. A busy port is reported, never raised."""
+        from .extapi import make_ext_server  # late import: extapi builds on this module
+        cfg = self.dd.config()
+        if cfg.get("ext_key_sha256") and self._ext_srv is None:
+            try:
+                self._ext_srv = make_ext_server(self, cfg.get("ext_port", 8766))
+            except OSError as e:
+                self._ext_error = f"port {cfg.get('ext_port', 8766)} not available: {e.strerror or e}"
+                return
+            self._ext_error = None
+            threading.Thread(target=self._ext_srv.serve_forever, daemon=True).start()
+        elif not cfg.get("ext_key_sha256"):
+            self.ext_stop()
+
+    def ext_stop(self):
+        srv, self._ext_srv, self._ext_error = self._ext_srv, None, None
+        if srv:
+            srv.shutdown()
+            srv.server_close()
+
+    # -- auto blocks ------------------------------------------------------------------
+    def _auto_status(self):
+        return {"enabled": bool(self.dd.config().get("auto_blocks")), **self._auto}
+
+    def auto_block_step(self):
+        """One run of the app's auto-block thread: a block only if enabled, this node is the creator, the
+        node password is remembered (dev mode) and transactions are pending. Errors are recorded, not raised."""
+        with self.lock:
+            try:
+                if not (self.dd.config().get("auto_blocks") and self.dd.initialized and self.dd.node_key.exists()
+                        and self._dev["node_password"] is not None):
+                    return None
+                s = self._store()
+                try:
+                    if not s.mempool_count():
+                        return None
+                finally:
+                    s.close()
+                self._auto["last_run"] = int(time.time())
+                r = self.block({})  # empty body -> remembered node password
+                self._auto.update(last_block=r["height"], last_error=None)
+                return r
+            except Exception as e:  # noqa: BLE001 – shown in status, the thread must keep running
+                self._auto["last_error"] = str(e) or type(e).__name__
+                return None
 
     def init(self, b):
         genesis, words = node.initialize(self.dd, _str(b, "node_password"), _str(b, "wallet_password"))
@@ -583,12 +655,17 @@ class WriteApi:
             if not isinstance(b["update_check"], bool):
                 raise ValidationError("update_check must be true or false")
             self.dd.update_config(update_check=b["update_check"])
+        if "auto_blocks" in b:
+            if not isinstance(b["auto_blocks"], bool):
+                raise ValidationError("auto_blocks must be true or false")
+            self.dd.update_config(auto_blocks=b["auto_blocks"])
         return {"version": __version__, "update_check": self.dd.config().get("update_check"),
                 "recovery_words": bool(self.dd.config().get("recovery_words")),
                 "updates_configured": bool(updater.UPDATE_PUBKEY), "data_dir": str(self.dd.root),
                 "backup_dir": str(self.backup_root), "auto_backup_dir": self.dd.config().get("auto_backup_dir"),
                 "last_auto_backup": self.dd.config().get("last_auto_backup"),
-                "last_auto_backup_error": self.dd.config().get("last_auto_backup_error")}
+                "last_auto_backup_error": self.dd.config().get("last_auto_backup_error"),
+                "auto_blocks": bool(self.dd.config().get("auto_blocks")), "auto_block_status": self._auto_status()}
 
     def update_check(self, b):
         self._pending_update = info = updater.check()
