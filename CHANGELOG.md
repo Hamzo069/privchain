@@ -3,6 +3,25 @@
 Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur, wenn du es erlaubt hast
 (siehe [README](README.md#automatische-updates)).
 
+## 1.10.0 – Externe Apps und automatische Blöcke
+
+**Externe Apps (z. B. CIVITAS)**
+- Neu in den Einstellungen: „Externe Apps“. Ein API-Schlüssel erlaubt anderen Programmen auf diesem PC, Zertifikate
+  auszustellen, zu widerrufen und zu prüfen sowie Dateien zu notarisieren (optional mit Bitcoin-Zeitstempel).
+- Die Schnittstelle läuft nur auf `127.0.0.1` (Port 8766) und nur, solange ein Schlüssel existiert. Der Schlüssel wird
+  genau einmal angezeigt, gespeichert wird nur sein Hash. „Neu erzeugen“ macht den alten ungültig, „Löschen“ beendet die
+  Schnittstelle.
+- Schreiben geht nur im Entwicklermodus mit gemerktem Wallet-Passwort. Passwörter nimmt die Schnittstelle nie an.
+  Details und API in der [README](README.md#externe-apps-z-b-civitas).
+
+**Automatische Blöcke**
+- Schalter „Blöcke automatisch erzeugen (alle 60 s)“ für den Ersteller der Kette: Warten Transaktionen, entsteht jede
+  Minute ein Block. Nur mit gemerktem Node-Passwort. Letzter Lauf, letzter Block und letzter Fehler stehen darunter.
+
+**Sicherheit**
+- Wer den Schlüssel hat, kann bei aktivem Entwicklermodus ohne Rückfrage ausstellen, widerrufen und notarisieren.
+  Siehe [Bedrohungsmodell](docs/THREAT_MODEL.md).
+
 ## 1.9.0 – Wallet und Entwicklermodus
 
 **Wallet**

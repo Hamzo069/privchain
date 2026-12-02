@@ -835,8 +835,10 @@ async function settingsPage() {
     finally { bkBtn.disabled = false; bkBtn.removeAttribute("aria-busy"); }
   });
   view.replaceChildren(
-    pageHead("Einstellungen", "Updates, Wiederherstellungswörter und Datensicherung."),
+    pageHead("Einstellungen", "Externe Apps, Updates, Wiederherstellungswörter und Datensicherung."),
     devSettings(authority),
+    extSettings(),
+    authority ? autoBlockSettings(st) : "",
     el("h2", {}, "Updates"),
     el("p", {}, "Installierte Version: ", el("strong", {}, st.version)),
     el("p", {}, st.updates_configured
@@ -873,6 +875,68 @@ function devSettings(authority) {
     return "";
   }));
   return box;
+}
+
+// External apps (e.g. CIVITAS): the API key lives only in this closure and is shown once – it is gone when the page changes.
+function extSettings() {
+  const box = el("section", { "aria-labelledby": "ext-h" }), body = el("div", {});
+  const out = el("div", { class: "out", "aria-live": "polite" });
+  let key = null;
+  const ask = (question, yesLabel, yesClass, fn, back) => { // in-page confirmation instead of window.confirm
+    const yes = actionButton(yesLabel, yesClass, out, fn), no = el("button", { type: "button" }, "Abbrechen");
+    no.addEventListener("click", () => { out.replaceChildren(); back.focus(); });
+    out.replaceChildren(el("div", { class: "msg warn", role: "status" }, el("p", {}, question), el("div", { class: "actions" }, yes, no)));
+    no.focus();
+  };
+  const create = async () => { key = (await post("extkey/create")).key; out.replaceChildren(); await render(); body.querySelector(".ext-key .copy")?.focus(); };
+  const render = async () => {
+    const st = await post("extkey/status");
+    const state = !st.exists ? [el("span", { class: "pill" }, "Aus"), "Kein Schlüssel"]
+      : st.running ? [el("span", { class: "pill ok" }, "An"), "Aktiv auf 127.0.0.1:" + st.port]
+      : [el("span", { class: "pill bad" }, "Gestoppt"), "Schlüssel vorhanden, Schnittstelle läuft nicht"];
+    const parts = [el("p", { class: "row", role: "status" }, ...state)];
+    if (st.error) parts.push(msg(false, "Fehler: " + st.error));
+    if (key && st.exists) {
+      const k = hashText(key);
+      parts.push(el("div", { class: "receive-box ext-key" }, el("p", { class: "k" }, "Dein API-Schlüssel"),
+        el("p", { class: "addr-big" }, k), copyButton(key, k), msg("warn", "Nur jetzt sichtbar – in CIVITAS einfügen.")));
+    }
+    if (!st.exists) parts.push(el("div", { class: "actions" }, actionButton("Schlüssel erzeugen", true, out, create)));
+    else {
+      const again = el("button", { type: "button" }, "Neu erzeugen"), del = el("button", { type: "button", class: "danger" }, "Löschen");
+      again.addEventListener("click", () => ask("Neuen Schlüssel erzeugen? Der alte Schlüssel funktioniert danach sofort nicht mehr – " +
+        "CIVITAS braucht dann den neuen.", "Ja, neu erzeugen", true, create, again));
+      del.addEventListener("click", () => ask("Schlüssel löschen? Externe Apps haben danach keinen Zugriff mehr, die Schnittstelle wird beendet.",
+        "Ja, löschen", "danger", async () => { await post("extkey/delete"); key = null; out.replaceChildren(msg(true, "Schlüssel gelöscht.")); await render(); }, del));
+      parts.push(el("div", { class: "actions" }, again, del));
+    }
+    body.replaceChildren(...parts);
+  };
+  box.append(el("h2", { id: "ext-h" }, "Externe Apps (z. B. CIVITAS)"),
+    el("p", {}, "Andere Programme auf diesem PC können mit einem API-Schlüssel Zertifikate ausstellen, widerrufen und Dateien " +
+      "notarisieren. Die Schnittstelle ist nur von diesem PC aus erreichbar (127.0.0.1)."),
+    el("p", { class: "hint" }, "Schreiben geht nur im Entwicklermodus mit gemerktem Wallet-Passwort" +
+      (dev.wallet ? " – ist gerade gemerkt." : " – ist gerade nicht gemerkt, externe Apps bekommen „locked“.")),
+    body, out);
+  render().catch((e) => body.replaceChildren(msg(false, "Fehler: " + e.message)));
+  return box;
+}
+
+function autoBlockSettings(st) {
+  const a = st.auto_block_status || {}, toggle = el("input", { type: "checkbox", role: "switch" });
+  const out = el("div", { class: "out", "aria-live": "polite" });
+  toggle.checked = st.auto_blocks === true;
+  toggle.addEventListener("change", async () => {
+    try { await post("settings", { auto_blocks: toggle.checked }); out.replaceChildren(msg(true, toggle.checked ? "Eingeschaltet." : "Ausgeschaltet.")); }
+    catch (e) { toggle.checked = !toggle.checked; out.replaceChildren(msg(false, "Fehler: " + e.message)); }
+  });
+  return el("section", { "aria-labelledby": "auto-h" }, el("h2", { id: "auto-h" }, "Automatische Blöcke"),
+    el("p", {}, "Erzeugt jede Minute einen Block, wenn Transaktionen warten – praktisch für externe Apps."),
+    el("label", { class: "row switch" }, toggle, "Blöcke automatisch erzeugen (alle 60 s)"),
+    dev.node ? "" : msg("warn", "Das Node-Passwort ist nicht gemerkt – ohne Entwicklermodus entstehen keine automatischen Blöcke."),
+    kv([["Letzter Lauf", a.last_run ? time(a.last_run) : "–"], ["Letzter Block", a.last_block ?? "–"],
+      ["Letzter Fehler", a.last_error ? el("span", { class: "bad" }, a.last_error) : "–"]]),
+    out);
 }
 
 function passwordSettings(authority) {
