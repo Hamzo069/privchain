@@ -192,7 +192,7 @@ der die Datenbank hat.
 python -m unittest discover -s tests -t . -v
 ```
 
- Tests (plus Netzwerktests gegen echte OpenTimestamps-Server, Bitcoin-Explorer und das Tor-Netzwerk, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
+130 Tests (plus Netzwerktests gegen echte OpenTimestamps-Server, Bitcoin-Explorer und das Tor-Netzwerk, die nur in GitHub Actions laufen) decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
 Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockkette,
 sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Kette, Backup/Restore,
 Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
