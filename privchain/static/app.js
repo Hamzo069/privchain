@@ -70,11 +70,29 @@ async function post(path, body) {
   if (!r.ok) throw new Error(res.error || r.status);
   return res;
 }
-const msg = (ok, text) => el("div", { class: "msg " + (ok ? "ok" : "bad"), role: "status" }, text);
+// Message box: ok=true success, ok=false error (role=alert), or a kind "warn" / "info".
+const msg = (ok, text) => {
+  const kind = ok === true ? "ok" : ok === false ? "bad" : ok;
+  return el("div", { class: "msg " + kind, role: kind === "bad" ? "alert" : "status" }, text);
+};
+// Page header: h1 (focus target after navigation), optional one-line lead, optional actions.
+function pageHead(title, lead, ...actions) {
+  const head = el("div", { class: "page-head" }, el("div", {}, el("h1", {}, title), lead ? el("p", { class: "lead" }, lead) : ""));
+  if (actions.length) head.append(el("div", { class: "actions" }, ...actions));
+  return head;
+}
+// Hash / ID / address text: mono, wraps anywhere, one click selects the whole value.
+const hashText = (text) => el("span", { class: "mono select", title: "Klicken markiert den ganzen Wert" }, text);
+const thead = (...labels) => el("thead", {}, el("tr", {}, ...labels.map((l) => el("th", { scope: "col" }, l))));
+const TX_TYPES = { data: "Daten", notary: "Notarisierung", token_create: "Token erstellt", transfer: "Token-Überweisung",
+  cert_issue: "Zertifikat ausgestellt", cert_revoke: "Zertifikat widerrufen" };
+const txType = (t) => TX_TYPES[t] || "Sonstige";
+let hintId = 0;
+function focusTitle() { const h1 = view.querySelector("h1"); if (h1) { h1.tabIndex = -1; h1.focus(); } }
 
 // Builds a form; onSubmit(values) returns a Node or string shown as success, exceptions are shown as errors.
-function form(fields, submitLabel, onSubmit) {
-  const f = el("form", { class: "panel" }), out = el("div", { "aria-live": "polite" });
+function form(fields, submitLabel, onSubmit, btnClass = "primary") {
+  const f = el("form", { class: "panel" }), out = el("div", { class: "out", "aria-live": "polite" });
   for (const x of fields) {
     if (x.type === "check") {
       const input = el("input", { type: "checkbox", name: x.name });
@@ -87,30 +105,42 @@ function form(fields, submitLabel, onSubmit) {
     if (x.required) input.required = true;
     if (x.min) input.minLength = x.min;
     if (x.value) input.value = x.value;
-    const lab = el("label", { "data-field": x.name }, x.label, input);
-    if (x.hint) lab.append(el("span", { class: "hint" }, x.hint));
+    const lab = el("label", { "data-field": x.name }, el("span", { class: "label-text" }, x.label));
+    if (x.hint) {
+      const id = "hint-" + ++hintId;
+      lab.append(el("span", { class: "hint", id }, x.hint));
+      input.setAttribute("aria-describedby", id);
+    }
+    lab.append(input);
     if (x.hidden) lab.hidden = true;
     f.append(lab);
   }
-  const btn = el("button", { class: "primary", type: "submit" }, submitLabel);
-  f.append(el("div", {}, btn), out);
+  const btn = el("button", { class: btnClass, type: "submit" }, submitLabel);
+  f.append(el("div", { class: "form-actions" }, btn), out);
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const v = {};
     for (const i of f.querySelectorAll("input, textarea")) v[i.name] = i.type === "checkbox" ? i.checked : i.value;
+    f.querySelectorAll("[aria-invalid]").forEach((i) => i.removeAttribute("aria-invalid"));
     btn.disabled = true; btn.setAttribute("aria-busy", "true"); out.replaceChildren();
     try { out.replaceChildren(msg(true, await onSubmit(v, f))); }
-    catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
+    catch (e) {
+      out.replaceChildren(msg(false, "Fehler: " + e.message));
+      const bad = e.field && f.querySelector('[name="' + e.field + '"]'); // client check names the field to fix
+      if (bad) { bad.setAttribute("aria-invalid", "true"); bad.focus(); }
+    }
     finally { btn.disabled = false; btn.removeAttribute("aria-busy"); }
   });
   return f;
 }
+const fieldError = (text, field) => Object.assign(new Error(text), { field });
 const clearPasswords = (f) => f.querySelectorAll("input[type=password]").forEach((i) => (i.value = ""));
 
 function setupPage() {
   document.body.classList.add("setup");
   view.replaceChildren(
-    el("h1", {}, "PrivChain einrichten"),
+    pageHead("PrivChain einrichten"),
+    el("h2", {}, "Neue Blockchain erstellen"),
     el("p", {}, "Lege zwei Passwörter fest. Sie verschlüsseln deine Schlüssel auf diesem PC. " +
       "Es gibt keine Wiederherstellung ohne Passwort – schreibe sie auf."),
     form([
@@ -119,8 +149,8 @@ function setupPage() {
       { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, min: 8, hint: "Zum Signieren deiner Transaktionen. Darf anders sein." },
       { name: "wallet_password2", type: "password", label: "Wallet-Passwort wiederholen", required: true },
     ], "Blockchain erstellen", async (v, f) => {
-      if (v.node_password !== v.node_password2 || v.wallet_password !== v.wallet_password2)
-        throw new Error("Die Passwörter stimmen nicht überein.");
+      if (v.node_password !== v.node_password2) throw fieldError("Die Passwörter stimmen nicht überein.", "node_password2");
+      if (v.wallet_password !== v.wallet_password2) throw fieldError("Die Passwörter stimmen nicht überein.", "wallet_password2");
       const r = await post("init", { node_password: v.node_password, wallet_password: v.wallet_password });
       clearPasswords(f);
       wordsPage(r.words, "Blockchain erstellt");
@@ -134,17 +164,18 @@ function setupPage() {
       { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, min: 8 },
       { name: "wallet_password2", type: "password", label: "Wallet-Passwort wiederholen", required: true },
     ], "Beitreten", async (v, f) => {
-      if (v.wallet_password !== v.wallet_password2) throw new Error("Die Passwörter stimmen nicht überein.");
+      if (v.wallet_password !== v.wallet_password2) throw fieldError("Die Passwörter stimmen nicht überein.", "wallet_password2");
       const r = await post("join", { peer: v.peer.trim(), wallet_password: v.wallet_password });
       clearPasswords(f);
       const go = el("button", { class: "primary" }, "Genesis-Hash stimmt – weiter");
       go.addEventListener("click", () => wordsPage(r.words, "Beigetreten"));
-      const no = el("button", {}, "Stimmt nicht – abbrechen");
+      const no = el("button", { class: "danger" }, "Stimmt nicht – abbrechen");
       no.addEventListener("click", async () => { await post("join/cancel"); setupPage(); });
-      view.replaceChildren(el("h1", {}, "Fast geschafft – bitte vergleichen"),
-        msg(false, "Vergleiche diesen Genesis-Hash mit dem Ersteller der Blockchain (z. B. am Telefon). Stimmt er nicht überein, " +
+      view.replaceChildren(pageHead("Fast geschafft – bitte vergleichen"),
+        msg("warn", "Vergleiche diesen Genesis-Hash mit dem Ersteller der Blockchain (z. B. am Telefon). Stimmt er nicht überein, " +
           "bist du mit einer falschen Blockchain verbunden – dann nicht weitermachen."),
-        el("p", { class: "mono" }, r.genesis), el("div", { class: "actions" }, go, no));
+        el("p", { class: "hash-block" }, hashText(r.genesis)), el("div", { class: "actions" }, go, no));
+      focusTitle();
       return "";
     }),
   );
@@ -160,13 +191,14 @@ function wordsPage(words, title) {
   ok.addEventListener("change", () => (next.disabled = !ok.checked));
   next.addEventListener("click", () => { grid.replaceChildren(); location.hash = "#/"; route(); });
   view.replaceChildren(
-    el("h1", {}, title + " – deine Wiederherstellungs-Wörter"),
-    msg(false, "Schreibe diese 24 Wörter in der richtigen Reihenfolge auf Papier. Nicht fotografieren, nicht in die Cloud, " +
+    pageHead(title + " – deine Wiederherstellungs-Wörter"),
+    msg("warn", "Schreibe diese 24 Wörter in der richtigen Reihenfolge auf Papier. Nicht fotografieren, nicht in die Cloud, " +
       "niemandem zeigen. Wer die Wörter hat, kann deine Schlüssel nutzen. Mit ihnen stellst du deine Schlüssel wieder her, " +
       "wenn Wallet-Datei oder Passwort verloren gehen."),
     grid,
-    el("label", { class: "row" }, ok, "Ich habe alle 24 Wörter aufgeschrieben."),
+    el("label", { class: "row confirm" }, ok, "Ich habe alle 24 Wörter aufgeschrieben."),
     el("div", { class: "actions" }, next));
+  focusTitle();
 }
 
 function wordsSettings(st, creator) {
@@ -208,10 +240,10 @@ const fmtNum = (n) => n.toLocaleString("de-DE");
 
 async function tokensPage() {
   const all = await api("tokens");
-  const list = el("table", {}, el("tr", {}, el("th", {}, "Kürzel"), el("th", {}, "Name"), el("th", {}, "Gesamtmenge"), el("th", {}, "Adressen mit Guthaben")));
+  const list = el("table", {}, thead("Kürzel", "Name", "Gesamtmenge", "Adressen mit Guthaben"));
   for (const t of all.tokens) list.append(el("tr", {}, el("td", { class: "mono" }, t.symbol), el("td", {}, t.name),
     el("td", {}, fmtNum(t.supply)), el("td", {}, String(t.holders))));
-  const parts = [el("h1", {}, "Token"),
+  const parts = [pageHead("Token", "Lern-Token erstellen, ansehen und senden."),
     el("p", {}, "Eigene Lern-Token ohne echten Geldwert. Die Blockchain prüft bei jeder Überweisung, ob genug Guthaben da ist – " +
       "doppelt ausgeben oder ins Minus gehen ist unmöglich.")];
   if (APP) {
@@ -223,7 +255,7 @@ async function tokensPage() {
         const r = await post("token/balances", { wallet_password: v.wallet_password });
         clearPasswords(f);
         if (!r.tokens.length) return "Noch keine Token. Erstelle unten einen oder lass dir welche schicken.";
-        const t = el("table", {}, el("tr", {}, el("th", {}, "Token"), el("th", {}, "Bestätigt"), el("th", {}, "inkl. ausstehend")));
+        const t = el("table", {}, thead("Token", "Bestätigt", "inkl. ausstehend"));
         for (const x of r.tokens) t.append(el("tr", {}, el("td", {}, x.symbol + " – " + x.name), el("td", {}, fmtNum(x.confirmed)),
           el("td", {}, x.pending !== x.confirmed ? fmtNum(x.pending) : "–")));
         return el("div", { class: "wrap" }, t);
@@ -233,7 +265,7 @@ async function tokensPage() {
       form([pw], "Neue Empfangsadresse", async (v, f) => {
         const r = await post("token/receive", { wallet_password: v.wallet_password });
         clearPasswords(f);
-        return el("span", {}, "Deine Adresse: ", el("span", { class: "mono select" }, r.address));
+        return el("span", {}, "Deine Adresse: ", hashText(r.address));
       }),
       el("h2", {}, "Senden"),
       form([
@@ -288,8 +320,8 @@ async function certsPage() {
   const pw = { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true };
   // verify
   const input = el("input", { type: "file", id: "certfile", accept: ".json,application/json" });
-  const drop = el("label", { class: "drop", for: "certfile" }, el("strong", {}, "Zertifikats-Datei (.json) auswählen oder hierher ziehen"), input);
-  const vout = el("div");
+  const drop = el("label", { class: "drop", for: "certfile" }, dropIcon(), el("strong", {}, "Zertifikats-Datei (.json) auswählen oder hierher ziehen"), input);
+  const vout = el("div", { class: "out", "aria-live": "polite" });
   const check = async (file) => {
     if (!file) return;
     try {
@@ -303,23 +335,27 @@ async function certsPage() {
   drop.addEventListener("drop", (ev) => { ev.preventDefault(); drop.classList.remove("over"); check(ev.dataTransfer.files[0]); });
   // issued list
   const issued = (await post("cert/issued")).certs;
-  const list = el("table", {}, el("tr", {}, el("th", {}, "Titel"), el("th", {}, "Für"), el("th", {}, "Datum"), el("th", {}, "Status"), el("th", {}, "")));
+  const list = el("table", {}, thead("Titel", "Für", "Datum", "Status", ""));
   for (const c of issued) {
     const cell = el("td");
     if (c.status === "valid") {
       const out = el("div");
       const btn = el("button", { class: "danger" }, "Widerrufen");
-      btn.addEventListener("click", () => cell.replaceChildren(form([pw], "Endgültig widerrufen", async (v) => {
-        await post("cert/revoke", { tx: c.tx, wallet_password: v.wallet_password });
-        return el("span", {}, "Widerruf wartet auf den nächsten Block. · ", link("#/new-block", "Block erzeugen →"));
-      }), out));
+      btn.addEventListener("click", () => {
+        cell.replaceChildren(form([pw], "Endgültig widerrufen", async (v) => {
+          await post("cert/revoke", { tx: c.tx, wallet_password: v.wallet_password });
+          return el("span", {}, "Widerruf wartet auf den nächsten Block. · ", link("#/new-block", "Block erzeugen →"));
+        }, "danger"), out);
+        cell.querySelector("input").focus();
+      });
       cell.append(btn);
     }
     list.append(el("tr", {}, el("td", {}, c.title), el("td", {}, c.holder), el("td", {}, c.issued),
-      el("td", {}, { valid: "gültig", revoked: "widerrufen", unknown: "wartet auf Block" }[c.status]), cell));
+      el("td", {}, el("span", { class: "pill " + { valid: "ok", revoked: "bad", unknown: "warn" }[c.status] },
+        { valid: "gültig", revoked: "widerrufen", unknown: "wartet auf Block" }[c.status])), cell));
   }
   view.replaceChildren(
-    el("h1", {}, "Zertifikate"),
+    pageHead("Zertifikate", "Zertifikate ausstellen, prüfen und widerrufen."),
     el("p", {}, "Signierte Bescheinigungen, die jeder mit Zugriff auf diese Blockchain prüfen kann. In der Blockchain steht nur ein " +
       "Fingerabdruck – Namen und Inhalte stehen ausschließlich in der Zertifikats-Datei des Empfängers."),
     el("h2", {}, "Prüfen"), drop, vout,
@@ -349,38 +385,37 @@ let netTimer = null;
 async function networkPage() {
   clearTimeout(netTimer);
   const st = await post("net/status");
-  const toggle = el("input", { type: "checkbox" });
+  const toggle = el("input", { type: "checkbox", role: "switch" });
   toggle.checked = st.enabled;
-  const out = el("div");
+  const out = el("div", { class: "out", "aria-live": "polite" });
   toggle.addEventListener("change", async () => {
     toggle.disabled = true;
     try { await post("net/enable", { enabled: toggle.checked }); await networkPage(); }
     catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); toggle.disabled = false; }
   });
   const state = { off: "aus", starting: "⏳ verbinde mit dem Tor-Netzwerk … (1–3 Minuten)", ready: "✓ verbunden", error: "✗ Fehler" }[st.state] || st.state;
-  const peers = el("table", {}, el("tr", {}, el("th", {}, "Peer"), el("th", {}, "Letzter Abgleich"), el("th", {}, "")));
+  const peers = el("table", {}, thead("Peer", "Letzter Abgleich", ""));
   for (const p of st.peers) {
     const info = p.time === undefined ? "noch nicht" : p.ok
       ? time(p.time) + " · ✓ Höhe " + p.peer_height + " · " + p.received + " Blöcke empfangen, " + p.sent + " Tx gesendet"
       : time(p.time) + " · ✗ " + p.error;
-    peers.append(el("tr", {}, el("td", { class: "mono" }, short(p.address)), el("td", {}, info),
-      el("td", {}, actionButton("Entfernen", false, out, async () => { await post("net/peer", { remove: p.address }); networkPage(); }))));
+    peers.append(el("tr", {}, el("td", {}, el("span", { class: "mono", title: p.address }, short(p.address))), el("td", {}, info),
+      el("td", {}, actionButton("Entfernen", "danger", out, async () => { await post("net/peer", { remove: p.address }); networkPage(); }))));
   }
   const parts = [
-    el("h1", {}, "Netzwerk"),
-    el("p", {}, st.authority
+    pageHead("Netzwerk", st.authority
       ? "Du bist Ersteller dieser Blockchain: Nur dein Node erzeugt Blöcke. Gib deine .onion-Adresse an Leute, die beitreten sollen."
       : "Du bist Teilnehmer: Du erhältst die Blöcke des Erstellers und schickst ihm deine Transaktionen."),
-    el("label", { class: "row" }, toggle, "Netzwerk aktivieren (über Tor)"),
+    el("label", { class: "row switch" }, toggle, "Netzwerk aktivieren (über Tor)"),
     el("p", { class: "hint" }, "Verbindungen laufen ausschließlich über Tor: verschlüsselt, ohne dass jemand deine IP-Adresse erfährt, ohne Router-Einstellungen. " +
       "Jeder empfangene Block wird vollständig geprüft. Aus = keine einzige Verbindung."),
     out,
   ];
   if (st.enabled) {
     parts.push(kv([
-      ["Status", st.state === "error" ? "✗ " + st.error : state],
-      ["Deine Adresse", st.onion ? el("span", { class: "mono select" }, st.onion) : "–"],
-      ["Test-Adresse (nur dieser PC)", st.local_address ? el("span", { class: "mono select" }, st.local_address) : "–"],
+      ["Status", el("span", { "aria-live": "polite" }, st.state === "error" ? "✗ " + st.error : state)],
+      ["Deine Adresse", st.onion ? hashText(st.onion) : "–"],
+      ["Test-Adresse (nur dieser PC)", st.local_address ? hashText(st.local_address) : "–"],
     ]));
     parts.push(el("h2", {}, "Peers"), st.peers.length ? el("div", { class: "wrap" }, peers) : el("p", {}, "Noch keine."),
       form([{ name: "add", type: "text", label: "Peer hinzufügen (…onion)", required: true }], "Hinzufügen", async (v) => {
@@ -394,15 +429,15 @@ async function networkPage() {
 
 async function addressPage(addr) {
   const r = await api("address/" + addr);
-  view.replaceChildren(el("h1", {}, "Adresse"), el("p", { class: "mono" }, r.address),
+  view.replaceChildren(pageHead("Adresse"), el("p", { class: "hash-block" }, hashText(r.address)),
     r.balances.length
-      ? kv(r.balances.map((b) => [b.symbol, fmtNum(b.balance)]))
+      ? el("div", {}, el("h2", {}, "Guthaben"), kv(r.balances.map((b) => [b.symbol, fmtNum(b.balance)])))
       : el("p", {}, "Kein Guthaben (leer oder nie benutzt). Leere Adressen sind normal: Nach jeder Überweisung wandert der Rest auf eine neue Adresse."));
 }
 
 function newTxPage() {
   view.replaceChildren(
-    el("h1", {}, "Neue Transaktion"),
+    pageHead("Neue Transaktion", "Eine Notiz oder Daten in die Blockchain schreiben."),
     el("p", {}, "Jede Transaktion wird mit einem neuen Einmal-Schlüssel signiert. Inhalte im Klartext sind dauerhaft lesbar – keine persönlichen Daten eintragen."),
     form([
       { name: "text", type: "textarea", label: "Inhalt", required: true, hint: "Maximal 4096 Zeichen." },
@@ -422,15 +457,14 @@ function newTxPage() {
 async function newBlockPage() {
   const s = await api("status");
   if (!s.authority) {
-    view.replaceChildren(el("h1", {}, "Block erzeugen"),
-      el("p", {}, "Blöcke erzeugt nur der Ersteller dieser Blockchain. Deine Transaktionen (" + s.pending + " ausstehend) werden " +
+    view.replaceChildren(pageHead("Block erzeugen"),
+      msg("info", "Blöcke erzeugt nur der Ersteller dieser Blockchain. Deine Transaktionen (" + s.pending + " ausstehend) werden " +
         "beim nächsten Abgleich an das Netzwerk geschickt und dort in einen Block aufgenommen."),
-      link("#/network", "Zum Netzwerk →"));
+      el("div", { class: "actions" }, link("#/network", "Zum Netzwerk →", "btn")));
     return;
   }
   view.replaceChildren(
-    el("h1", {}, "Block erzeugen"),
-    el("p", {}, s.pending + " Transaktion(en) warten. Der Block wird mit dem Node-Schlüssel signiert."),
+    pageHead("Block erzeugen", s.pending + " Transaktion(en) warten. Der Block wird mit dem Node-Schlüssel signiert."),
     form([{ name: "node_password", type: "password", label: "Node-Passwort", required: true }],
       "Block erzeugen", async (v, f) => {
         const r = await post("block", { node_password: v.node_password });
@@ -442,36 +476,38 @@ async function newBlockPage() {
 
 async function settingsPage() {
   const st = await post("settings", {});
-  const toggle = el("input", { type: "checkbox" });
+  const toggle = el("input", { type: "checkbox", role: "switch" });
   toggle.checked = st.update_check === true;
   toggle.disabled = !st.updates_configured;
   toggle.addEventListener("change", async () => { await post("settings", { update_check: toggle.checked }); });
-  const updOut = el("div"), bkOut = el("div");
+  const updOut = el("div", { class: "out", "aria-live": "polite" }), bkOut = el("div", { class: "out", "aria-live": "polite" });
   const checkBtn = el("button", {}, "Jetzt nach Updates suchen");
   checkBtn.disabled = !st.updates_configured;
   checkBtn.addEventListener("click", async () => {
-    checkBtn.disabled = true;
+    checkBtn.disabled = true; checkBtn.setAttribute("aria-busy", "true");
     try { updOut.replaceChildren(updateInfo(await post("update/check"))); }
     catch (e) { updOut.replaceChildren(msg(false, "Fehler: " + e.message)); }
-    finally { checkBtn.disabled = false; }
+    finally { checkBtn.disabled = !st.updates_configured; checkBtn.removeAttribute("aria-busy"); }
   });
   const bkBtn = el("button", {}, "Backup erstellen");
   bkBtn.addEventListener("click", async () => {
+    bkBtn.disabled = true; bkBtn.setAttribute("aria-busy", "true");
     try { bkOut.replaceChildren(msg(true, "Backup gespeichert in " + (await post("backup")).path)); }
     catch (e) { bkOut.replaceChildren(msg(false, "Fehler: " + e.message)); }
+    finally { bkBtn.disabled = false; bkBtn.removeAttribute("aria-busy"); }
   });
   view.replaceChildren(
-    el("h1", {}, "Einstellungen"),
+    pageHead("Einstellungen", "Updates, Wiederherstellungswörter und Datensicherung."),
     el("h2", {}, "Updates"),
     el("p", {}, "Installierte Version: ", el("strong", {}, st.version)),
     el("p", {}, st.updates_configured
       ? "Nur wenn aktiviert, fragt die App bei GitHub nach einer neuen Version. Dabei sieht GitHub deine IP-Adresse, sonst wird nichts übertragen. Updates werden nur installiert, wenn ihre Signatur gültig ist."
       : "Diese Version wurde ohne Update-Schlüssel gebaut – Updates sind deaktiviert."),
-    el("label", { class: "row" }, toggle, "Beim Start automatisch nach Updates suchen"),
+    el("label", { class: "row switch" }, toggle, "Beim Start automatisch nach Updates suchen"),
     el("div", { class: "actions" }, checkBtn), updOut,
     wordsSettings(st, (await api("status")).authority),
     el("h2", {}, "Datensicherung"),
-    kv([["Datenordner", el("span", { class: "mono" }, st.data_dir)], ["Backup-Ordner", el("span", { class: "mono" }, st.backup_dir)]]),
+    kv([["Datenordner", hashText(st.data_dir)], ["Backup-Ordner", hashText(st.backup_dir)]]),
     el("div", { class: "actions" }, bkBtn), bkOut,
     autoBackupSettings(st),
   );
@@ -480,8 +516,8 @@ async function settingsPage() {
 function autoBackupSettings(st) {
   const status = st.last_auto_backup_error ? msg(false, "Letzter Versuch fehlgeschlagen: " + st.last_auto_backup_error)
     : st.last_auto_backup ? msg(true, "Letztes automatisches Backup: " + time(st.last_auto_backup))
-    : st.auto_backup_dir ? el("div", { class: "msg" }, "Noch kein automatisches Backup.") : "";
-  const out = el("div");
+    : st.auto_backup_dir ? msg("info", "Noch kein automatisches Backup.") : "";
+  const out = el("div", { class: "out", "aria-live": "polite" });
   return el("div", {},
     el("h2", {}, "Automatisches Backup"),
     el("p", {}, "Sichert einmal täglich (solange die App läuft) Blockchain und verschlüsselte Wallets in einen Ordner deiner Wahl – " +
@@ -502,13 +538,14 @@ function autoBackupSettings(st) {
 function updateInfo(u) {
   if (!u.available) return msg(true, "Du hast die neueste Version (" + u.current + ").");
   const btn = el("button", { class: "primary" }, "Version " + u.latest + " installieren");
-  const out = el("div");
+  const out = el("div", { class: "out", "aria-live": "polite" });
   btn.addEventListener("click", async () => {
-    btn.disabled = true; btn.textContent = "Lade herunter und prüfe Signatur …";
+    btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = "Lade herunter und prüfe Signatur …";
     try { await post("update/install"); out.replaceChildren(msg(true, "Update geprüft. Die App wird jetzt neu gestartet.")); }
     catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); btn.disabled = false; btn.textContent = "Erneut versuchen"; }
+    finally { btn.removeAttribute("aria-busy"); }
   });
-  return el("div", { class: "msg ok" }, el("p", {}, "Neue Version " + u.latest + " verfügbar (installiert: " + u.current + ")."),
+  return el("div", { class: "msg ok", role: "status" }, el("p", {}, "Neue Version " + u.latest + " verfügbar (installiert: " + u.current + ")."),
     u.notes ? el("details", {}, el("summary", {}, "Was ist neu?"), el("pre", {}, u.notes)) : "", btn, out);
 }
 
@@ -520,15 +557,24 @@ async function sha256File(file) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const dropIcon = () => {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("width", "32"); svg.setAttribute("height", "32");
+  svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "drop-icon");
+  path.setAttribute("d", "M12 16V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4");
+  svg.append(path);
+  return svg;
+};
+
 async function filesPage() {
   const input = el("input", { type: "file", id: "file" });
-  const drop = el("label", { class: "drop", for: "file" },
+  const drop = el("label", { class: "drop", for: "file" }, dropIcon(),
     el("strong", {}, "Datei auswählen oder hierher ziehen"),
     el("span", { class: "hint" }, "Die Datei bleibt auf diesem PC. Nur ihr SHA-256-Fingerabdruck wird berechnet."), input);
-  const out = el("div");
+  const out = el("div", { class: "out", "aria-live": "polite" });
   const handle = async (file) => {
     if (!file) return;
-    out.replaceChildren(msg(true, "Berechne Fingerabdruck von „" + file.name + "“ …"));
+    out.replaceChildren(msg("info", "Berechne Fingerabdruck von „" + file.name + "“ …"));
     try {
       const hash = await sha256File(file);
       const res = await api("notary/" + hash);
@@ -540,7 +586,7 @@ async function filesPage() {
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (ev) => { ev.preventDefault(); drop.classList.remove("over"); handle(ev.dataTransfer.files[0]); });
   view.replaceChildren(
-    el("h1", {}, "Dateien notarisieren und prüfen"),
+    pageHead("Dateien notarisieren und prüfen", "Fingerabdruck einer Datei registrieren oder prüfen."),
     el("p", {}, "Speichert den Fingerabdruck einer Datei in der Blockchain. Später kannst du prüfen, ob eine Datei seitdem unverändert ist. " +
       "Schon ein geändertes Zeichen ergibt einen völlig anderen Fingerabdruck."),
     drop, out,
@@ -556,8 +602,8 @@ async function filesPage() {
 }
 
 // Button that runs an async action; errors are shown in `out`.
-function actionButton(label, primary, out, fn) {
-  const b = el("button", primary ? { class: "primary" } : {}, label);
+function actionButton(label, primary, out, fn) { // primary: true, false or a class name such as "danger"
+  const b = el("button", primary ? { class: primary === true ? "primary" : primary } : {}, label);
   b.addEventListener("click", async () => {
     b.disabled = true; b.setAttribute("aria-busy", "true");
     try { await fn(); } catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
@@ -575,13 +621,13 @@ function anchorStatus(a) {
       " (Quellen: " + a.verification.sources.join(", ") + "; Rechenarbeit und Merkle-Wurzel geprüft).");
   return a.complete
     ? msg(true, "✓ In der Bitcoin-Blockchain verankert (Block " + a.bitcoin_heights.join(", ") + ").")
-    : el("div", { class: "msg" }, "⏳ Wartet auf die Bitcoin-Bestätigung (meist 1–12 Stunden). " +
+    : msg("info", "⏳ Wartet auf die Bitcoin-Bestätigung (meist 1–12 Stunden). " +
         "Danach auf „Nachweis aktualisieren“ klicken.");
 }
 
 function anchorSection(file, hash, a, note) {
-  const box = el("div", { class: "anchor" }, el("h2", {}, "Bitcoin-Verankerung (OpenTimestamps)"));
-  const out = el("div");
+  const box = el("section", { class: "anchor" }, el("h2", {}, "Bitcoin-Verankerung (OpenTimestamps)"));
+  const out = el("div", { class: "out", "aria-live": "polite" });
   const button = (label, primary, fn) => actionButton(label, primary, out, fn);
   const rerender = (info, note) => box.replaceWith(anchorSection(file, hash, info, note));
   if (!a) {
@@ -590,7 +636,7 @@ function anchorSection(file, hash, a, note) {
         "verschleierter Wert an drei öffentliche OpenTimestamps-Server geschickt – nicht die Datei und nicht ihr Fingerabdruck. " +
         "Die Server sehen deine IP-Adresse."),
       el("div", { class: "actions" }, button("Mit Bitcoin verankern", true, async () => {
-        out.replaceChildren(el("div", { class: "msg" }, "Sende an die Zeitstempel-Server …"));
+        out.replaceChildren(msg("info", "Sende an die Zeitstempel-Server …"));
         const r = await post("anchor", { sha256: hash });
         rerender(r);
       })), out);
@@ -610,7 +656,7 @@ function anchorSection(file, hash, a, note) {
       el("p", {}, "Selbst prüfen: PrivChain holt den Bitcoin-Block bei zwei unabhängigen Quellen (blockstream.info, " +
         "mempool.space), vergleicht beide und prüft Rechenarbeit und Merkle-Wurzel. Die Quellen sehen deine IP-Adresse und die Blocknummer."),
       el("div", { class: "actions" }, button("Mit Bitcoin prüfen", true, async () => {
-        out.replaceChildren(el("div", { class: "msg" }, "Frage Bitcoin-Blockheader ab …"));
+        out.replaceChildren(msg("info", "Frage Bitcoin-Blockheader ab …"));
         rerender({ ...a, verification: await post("anchor/verify", { sha256: hash }) });
       })), out);
   }
@@ -622,18 +668,19 @@ function anchorSection(file, hash, a, note) {
 async function anchorsOverview() {
   const res = await api("anchors");
   if (!res.anchors.length) return "";
-  const t = el("table", {}, el("tr", {}, el("th", {}, "Fingerabdruck"), el("th", {}, "Status")));
+  const t = el("table", {}, thead("Fingerabdruck", "Status"));
   for (const a of res.anchors) {
-    t.append(el("tr", {}, el("td", { class: "mono" }, short(a.file_sha256)),
-      el("td", {}, a.error ? "beschädigt" : a.complete ? "✓ Bitcoin-Block " + a.bitcoin_heights.join(", ") : "⏳ wartet auf Bestätigung")));
+    t.append(el("tr", {}, el("td", {}, el("span", { class: "mono", title: a.file_sha256 }, short(a.file_sha256))),
+      el("td", {}, el("span", { class: "pill " + (a.error ? "bad" : a.complete ? "ok" : "warn") },
+        a.error ? "beschädigt" : a.complete ? "✓ Bitcoin-Block " + a.bitcoin_heights.join(", ") : "⏳ wartet auf Bestätigung"))));
   }
   const box = el("div", {}, el("h2", {}, "Meine Verankerungen"), el("div", { class: "wrap" }, t));
   if (APP && res.anchors.some((a) => !a.complete && !a.error)) {
-    const b = el("button", {}, "Alle aktualisieren"), out = el("div");
+    const b = el("button", {}, "Alle aktualisieren"), out = el("div", { class: "out", "aria-live": "polite" });
     b.addEventListener("click", async () => {
-      b.disabled = true;
+      b.disabled = true; b.setAttribute("aria-busy", "true");
       try { await post("anchor/refresh"); box.replaceWith(await anchorsOverview()); }
-      catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); b.disabled = false; }
+      catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); b.disabled = false; b.removeAttribute("aria-busy"); }
     });
     box.append(el("div", { class: "actions" }, b), out);
   }
@@ -641,8 +688,8 @@ async function anchorsOverview() {
 }
 
 function exportSection(file, hash) {
-  const out = el("div");
-  return el("div", { class: "anchor" }, el("h2", {}, "Nachweis speichern"),
+  const out = el("div", { class: "out", "aria-live": "polite" });
+  return el("section", { class: "anchor" }, el("h2", {}, "Nachweis speichern"),
     el("p", {}, "Speichert einen PDF-Bericht (und die .ots-Datei, falls verankert) im Ordner „PrivChain Nachweise“ in deinen Dokumenten."),
     el("div", { class: "actions" }, actionButton("Nachweis speichern (PDF)", true, out, async () => {
       const r = await post("export", { sha256: hash, name: file.name });
@@ -653,16 +700,16 @@ function exportSection(file, hash) {
 
 function notaryResult(file, hash, res) {
   const box = el("div", { class: "result" });
-  box.append(kv([["Datei", file.name + " (nur lokal angezeigt)"], ["SHA-256", el("span", { class: "mono" }, hash)]]));
+  box.append(kv([["Datei", file.name + " (nur lokal angezeigt)"], ["SHA-256", hashText(hash)]]));
   if (res.records.length) {
     const first = res.records.find((r) => r.status === "confirmed");
     box.append(msg(res.chain_valid, first
       ? "✓ Notarisiert in Block " + first.block_height + " am " + time(first.block_timestamp) + ". Die Datei ist seitdem unverändert." +
         (res.chain_valid ? "" : " ACHTUNG: Die Blockchain ist beschädigt – Ergebnis nicht vertrauenswürdig.")
       : "Notarisierung wartet auf den nächsten Block."));
-    const t = el("table", {}, el("tr", {}, el("th", {}, "Status"), el("th", {}, "Block"), el("th", {}, "Zeit"), el("th", {}, "Transaktion")));
+    const t = el("table", {}, thead("Status", "Block", "Zeit", "Transaktion"));
     for (const r of res.records) {
-      t.append(el("tr", {}, el("td", {}, r.status === "confirmed" ? "bestätigt" : "ausstehend"),
+      t.append(el("tr", {}, el("td", {}, el("span", { class: "pill " + (r.status === "confirmed" ? "ok" : "warn") }, r.status === "confirmed" ? "bestätigt" : "ausstehend")),
         el("td", {}, r.block_height !== null ? link("#/block/" + r.block_height, String(r.block_height)) : "–"),
         el("td", {}, time(r.block_timestamp || r.tx_timestamp)), el("td", {}, link("#/tx/" + r.tx_id, short(r.tx_id), "mono"))));
     }
@@ -672,7 +719,7 @@ function notaryResult(file, hash, res) {
     else if (res.anchor) box.append(anchorStatus(res.anchor));
     return box;
   }
-  box.append(msg(false, "Diese Datei ist (in dieser Form) nicht notarisiert."));
+  box.append(msg("warn", "Diese Datei ist (in dieser Form) nicht notarisiert."));
   if (APP) {
     box.append(form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true }],
       "Fingerabdruck notarisieren", async (v, f) => {
@@ -717,7 +764,7 @@ function card(k, v, small) {
 }
 function kv(rows) {
   const t = el("table", { class: "kv" });
-  for (const [k, v] of rows) t.append(el("tr", {}, el("th", {}, k), el("td", {}, v)));
+  for (const [k, v] of rows) t.append(el("tr", {}, el("th", { scope: "row" }, k), el("td", {}, v)));
   return el("div", { class: "wrap" }, t);
 }
 function verdict(ok, yes, no) { return el("span", { class: ok ? "ok" : "bad" }, ok ? yes : no); }
@@ -956,7 +1003,7 @@ async function dashboard() {
 }
 
 function blockTable(blocks) {
-  const t = el("table", {}, el("tr", {}, el("th", {}, "Höhe"), el("th", {}, "Hash"), el("th", {}, "Zeit"), el("th", {}, "Tx")));
+  const t = el("table", {}, thead("Höhe", "Hash", "Zeit", "Tx"));
   for (const b of blocks) {
     t.append(el("tr", {}, el("td", {}, link("#/block/" + b.height, String(b.height))),
       el("td", {}, link("#/block/" + b.height, short(b.hash), "mono")), el("td", {}, time(b.timestamp)), el("td", {}, String(b.tx_count))));
@@ -966,51 +1013,55 @@ function blockTable(blocks) {
 
 async function blocksPage(before) {
   const list = await api("blocks?limit=50&before=" + before);
-  view.replaceChildren(el("h1", {}, "Blöcke unter Höhe " + before), blockTable(list.blocks));
+  view.replaceChildren(pageHead("Blöcke unter Höhe " + before, "Neueste zuerst. Ein Klick öffnet den Block."), blockTable(list.blocks));
   const last = list.blocks[list.blocks.length - 1];
-  if (last && last.height > 0) view.append(el("p", {}, link("#/blocks/" + last.height, "Ältere Blöcke →")));
+  if (last && last.height > 0) view.append(el("div", { class: "actions" }, link("#/blocks/" + last.height, "Ältere Blöcke →", "btn")));
 }
 
 async function blockPage(ref) {
-  const b = await api("block/" + ref), h = b.header;
-  const txs = el("table", {}, el("tr", {}, el("th", {}, "ID"), el("th", {}, "Typ"), el("th", {}, "Zeit")));
-  for (const t of b.txs) txs.append(el("tr", {}, el("td", {}, link("#/tx/" + t.id, t.id, "mono")), el("td", {}, t.type), el("td", {}, time(t.timestamp))));
-  const nav = el("div", { class: "row" });
-  if (h.height > 0) nav.append(link("#/block/" + (h.height - 1), "← Block " + (h.height - 1)));
-  nav.append(link("#/block/" + (h.height + 1), "Block " + (h.height + 1) + " →"));
+  const [b, st] = await Promise.all([api("block/" + ref), api("status")]), h = b.header;
+  const txs = el("table", {}, thead("Art", "Zeit", "ID"));
+  for (const t of b.txs) txs.append(el("tr", {}, el("td", {}, txType(t.type)), el("td", {}, time(t.timestamp)),
+    el("td", {}, link("#/tx/" + t.id, short(t.id), "mono"))));
+  const nav = [];
+  if (h.height > 0) nav.push(link("#/block/" + (h.height - 1), "← Block " + (h.height - 1), "btn"));
+  if (h.height < st.height) nav.push(link("#/block/" + (h.height + 1), "Block " + (h.height + 1) + " →", "btn"));
   view.replaceChildren(
-    el("h1", {}, h.height === 0 ? "Genesis-Block" : "Block " + h.height), nav, el("h2", {}, "Header"),
-    kv([
-      ["Blocknummer", String(h.height)], ["Hash", el("span", { class: "mono" }, b.hash)],
-      ["Previous Hash", h.height > 0 ? link("#/block/" + (h.height - 1), h.prev_hash, "mono") : el("span", { class: "mono" }, h.prev_hash)],
-      ["Timestamp", time(h.timestamp) + " (" + h.timestamp + ")"],
-      ["Merkle Root", el("span", { class: "mono" }, h.merkle_root)],
-      ["Transaktionen", String(h.tx_count)], ["Version", String(h.version)],
-      ["Konsens", h.consensus.type.toUpperCase()],
-      ["Authority", el("span", { class: "mono" }, h.consensus.authority)],
-      ["Signatur", el("span", { class: "mono" }, h.consensus.signature)],
-    ]),
-    el("h2", {}, "Erweiterungsfelder (extra)"), el("pre", {}, JSON.stringify(h.extra, null, 2)),
+    pageHead(h.height === 0 ? "Genesis-Block" : "Block " + h.height,
+      "Erstellt am " + time(h.timestamp) + " · " + (h.tx_count === 1 ? "1 Transaktion" : h.tx_count + " Transaktionen"), ...nav),
+    el("h2", {}, "Wichtig"),
+    kv([["Blocknummer", String(h.height)], ["Zeit", time(h.timestamp)], ["Transaktionen", String(h.tx_count)]]),
     el("h2", {}, "Transaktionen"), b.txs.length ? el("div", { class: "wrap" }, txs) : el("p", {}, "Keine Transaktionen."),
+    el("details", {}, el("summary", {}, "Technische Details"),
+      kv([
+        ["Hash", hashText(b.hash)],
+        ["Vorheriger Hash", h.height > 0 ? link("#/block/" + (h.height - 1), h.prev_hash, "mono") : hashText(h.prev_hash)],
+        ["Zeitstempel (Unix)", String(h.timestamp)],
+        ["Merkle-Wurzel", hashText(h.merkle_root)],
+        ["Version", String(h.version)],
+        ["Konsens", h.consensus.type.toUpperCase()],
+        ["Ersteller-Schlüssel", hashText(h.consensus.authority)],
+        ["Signatur", hashText(h.consensus.signature)],
+      ]),
+      el("h3", {}, "Erweiterungsfelder (extra)"), el("pre", {}, JSON.stringify(h.extra, null, 2))),
   );
 }
 
 async function txPage(id) {
-  const r = await api("tx/" + id), t = r.tx;
+  const r = await api("tx/" + id), t = r.tx, confirmed = r.status === "confirmed";
   view.replaceChildren(
-    el("h1", {}, "Transaktion"),
+    pageHead(txType(t.type), "Transaktion · " + (confirmed ? "bestätigt in Block " + r.block_height : "wartet auf den nächsten Block")),
+    el("h2", {}, "Wichtig"),
     kv([
-      ["Transaktions-ID", el("span", { class: "mono" }, t.id)],
-      ["Status", r.status === "confirmed" ? el("span", { class: "ok" }, "bestätigt") : el("span", { class: "warn" }, "ausstehend")],
+      ["Status", confirmed ? el("span", { class: "pill ok" }, "bestätigt") : el("span", { class: "pill warn" }, "ausstehend")],
+      ["Art", txType(t.type)],
+      ["Zeit", time(t.timestamp)],
       ["Block", r.block_height !== null ? link("#/block/" + r.block_height, String(r.block_height)) : "–"],
-      ["Typ", t.type], ["Timestamp", time(t.timestamp)],
       ["Signatur", verdict(r.signature_valid, "gültig (Ed25519)", "UNGÜLTIG")],
-      ["Absender-Adresse", el("span", { class: "mono" }, r.sender_address)],
-      ["Inhalt", r.encrypted ? "verschlüsselt (Argon2id + AES-256-GCM)" : "Klartext"],
     ]),
-    el("h2", {}, "Payload"),
-    r.notary_sha256 ? kv([["Notarisierter Fingerabdruck (SHA-256)", el("span", { class: "mono" }, r.notary_sha256)]]) :
-    t.type === "cert_issue" ? kv([["Zertifikat registriert", "Fingerabdruck " + t.payload.digest],
+    el("h2", {}, "Inhalt"),
+    r.notary_sha256 ? kv([["Notarisierter Fingerabdruck (SHA-256)", hashText(r.notary_sha256)]]) :
+    t.type === "cert_issue" ? kv([["Zertifikat registriert", el("span", {}, "Fingerabdruck ", hashText(t.payload.digest))],
       ["Aussteller-Adresse", link("#/address/" + r.sender_address, r.sender_address, "mono")]]) :
     t.type === "cert_revoke" ? kv([["Widerruf von", link("#/tx/" + t.payload.cert, t.payload.cert, "mono")]]) :
     r.token && t.type === "token_create" ? kv([["Neuer Token", r.token.symbol + " – " + r.token.name],
@@ -1022,7 +1073,14 @@ async function txPage(id) {
       ? form([{ name: "passphrase", type: "password", label: "Passphrase", required: true }], "Entschlüsseln",
           async (v) => el("pre", {}, (await post("decrypt", { id: t.id, passphrase: v.passphrase })).text))
       : el("pre", {}, r.encrypted ? "[verschlüsselt – entschlüsseln mit: privchain tx show " + t.id + " --decrypt]" : t.payload.text),
-    el("h2", {}, "Rohdaten"), el("pre", {}, JSON.stringify(t, null, 2)),
+    el("details", {}, el("summary", {}, "Technische Details"),
+      kv([
+        ["Transaktions-ID", hashText(t.id)],
+        ["Absender-Adresse", hashText(r.sender_address)],
+        ["Verschlüsselung", r.encrypted ? "verschlüsselt (Argon2id + AES-256-GCM)" : "Klartext"],
+        ["Typ-Kennung", el("span", { class: "mono" }, t.type)],
+      ]),
+      el("h3", {}, "Rohdaten"), el("pre", {}, JSON.stringify(t, null, 2))),
   );
 }
 
@@ -1053,7 +1111,9 @@ async function route(ev) {
     else if (APP && parts[0] === "settings") await settingsPage();
     else await dashboard();
   } catch (e) {
-    view.replaceChildren(el("h1", {}, "Nicht gefunden"), el("p", {}, String(e.message)), link("#/", "Zur Übersicht"));
+    view.replaceChildren(pageHead("Nicht gefunden"), msg(false, String(e.message)),
+      el("p", { class: "hint" }, "Gib in der Suche eine Blockhöhe (z. B. 7), einen 64-stelligen Hash oder eine Adresse (pc1…) ein."),
+      el("div", { class: "actions" }, link("#/", "Zur Übersicht", "btn")));
   }
   const h1 = view.querySelector("h1");
   if (h1) document.title = h1.textContent + " – PrivChain";
