@@ -10,13 +10,16 @@ authenticates the service, so no extra TLS is needed and nobody learns IP addres
 
 Wire protocol (HTTP/1.1 + JSON):
   GET  /p2p/info              -> {"genesis", "height", "version"}
-  GET  /p2p/blocks?from=N     -> {"blocks": [...]}  (at most MAX_BATCH)
+  GET  /p2p/blocks?from=N     -> {"blocks": [...]}  (at most MAX_BATCH and MAX_RESPONSE bytes, always >= 1 block)
   POST /p2p/tx                -> submit one transaction
 """
 import http.client
 import json
 import re
 import socket
+import threading
+import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -31,6 +34,9 @@ MAX_MEMPOOL = 5000
 MAX_RESPONSE = 8 * 1024 * 1024
 MAX_TX_BODY = 32 * 1024
 TIMEOUT = 60  # Tor circuits can be slow
+SERVER_TIMEOUT = 30  # per socket operation of one incoming connection
+MAX_CONNECTIONS = 32
+TX_RATE = 60  # accepted /p2p/tx submissions per minute, all peers together
 ONION = re.compile(r"^[a-z2-7]{56}\.onion$")
 LOOPBACK = re.compile(r"^127\.0\.0\.1:(\d{1,5})$")
 
@@ -93,11 +99,12 @@ class Peer:
                 if not self.socks_port:
                     raise PeerError("Tor is not running")
                 conn.sock = socks5_connect(self.socks_port, self.host, self.port)
+            host = self.host if self.tor else f"{self.host}:{self.port}"
             conn.request(method, path, body=json.dumps(body) if body is not None else None,
-                         headers={"Content-Type": "application/json", "Host": self.host})
+                         headers={"Content-Type": "application/json", "Host": host})
             r = conn.getresponse()
             data = r.read(MAX_RESPONSE + 1)
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             raise PeerError(f"peer not reachable ({type(e).__name__})") from None
         finally:
             conn.close()
@@ -105,7 +112,7 @@ class Peer:
             raise PeerError("peer response too large")
         try:
             obj = json.loads(data)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise PeerError("peer sent invalid data") from None
         if r.status != 200:
             raise PeerError(f"peer refused: {obj.get('error', r.status) if isinstance(obj, dict) else r.status}")
@@ -127,24 +134,69 @@ class Peer:
 
 
 # -- server ----------------------------------------------------------------------------------
-def make_p2p_server(dd: DataDir, lock, port: int = 0) -> ThreadingHTTPServer:
-    """Serves this node's chain to peers. Binds to loopback; Tor forwards the onion port here."""
+class _Server(ThreadingHTTPServer):
+    """Refuses (503) connections beyond MAX_CONNECTIONS instead of starting unbounded threads."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.settimeout(1)
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+def make_p2p_server(dd: DataDir, lock, port: int = 0, own_onion=lambda: None) -> ThreadingHTTPServer:
+    """Serves this node's chain to peers. Binds to loopback; Tor forwards the onion port here.
+    own_onion: returns this node's onion address once known (for the Host check)."""
+    accepted = deque()  # times of accepted /p2p/tx submissions, guarded by `lock`
 
     class Handler(BaseHTTPRequestHandler):
         server_version, sys_version = "privchain", ""
+        timeout = SERVER_TIMEOUT
+
+        def _host_ok(self) -> bool:
+            # DNS rebinding: a browser page must not reach us under a foreign host name via the loopback port
+            allowed = {f"127.0.0.1:{self.server.server_address[1]}"}
+            if onion := own_onion():
+                allowed |= {onion, f"{onion}:{ONION_PORT}"}
+            if (self.headers.get("Host") or "").strip().lower() in allowed:
+                return True
+            self._json(403, {"error": "forbidden host"})
+            return False
 
         def log_message(self, *a):  # privacy: no peer logging
             pass
 
         def _json(self, status, obj):
-            body = json.dumps(obj).encode()
+            body = _encode(obj)
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            for i in range(0, len(body), 65536):  # the socket timeout covers one write, not all 8 MiB over Tor
+                self.wfile.write(body[i:i + 65536])
 
         def do_GET(self):
+            if not self._host_ok():
+                return
             if not dd.initialized:
                 return self._json(409, {"error": "no chain yet"})
             url = urlparse(self.path)
@@ -157,13 +209,21 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0) -> ThreadingHTTPServer:
                         start = max(int(parse_qs(url.query).get("from", ["0"])[0]), 0)
                     except ValueError:
                         return self._json(400, {"error": "bad from"})
-                    end = min(start + MAX_BATCH, s.height() + 1)
-                    return self._json(200, {"blocks": [s.get_block(h) for h in range(start, end)]})
+                    blocks, size = [], 64
+                    for h in range(start, min(start + MAX_BATCH, s.height() + 1)):
+                        b = s.get_block(h)
+                        size += len(_encode(b)) + 1
+                        if blocks and size > MAX_RESPONSE:
+                            break
+                        blocks.append(b)
+                    return self._json(200, {"blocks": blocks})
                 return self._json(404, {"error": "not found"})
             finally:
                 s.close()
 
         def do_POST(self):
+            if not self._host_ok():
+                return
             if urlparse(self.path).path != "/p2p/tx" or not dd.initialized:
                 return self._json(404, {"error": "not found"})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
@@ -176,7 +236,7 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0) -> ThreadingHTTPServer:
                 return self._json(413, {"error": "bad size"})
             try:
                 t = json.loads(self.rfile.read(length))
-            except ValueError:
+            except (ValueError, RecursionError):
                 return self._json(400, {"error": "invalid JSON"})
             with lock:
                 s = SQLiteStorage(dd.db)
@@ -185,9 +245,15 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0) -> ThreadingHTTPServer:
                         return self._json(503, {"error": "mempool full"})
                     if isinstance(t, dict) and isinstance(t.get("id"), str) and s.has_tx(t["id"]):
                         return self._json(200, {"status": "known"})
+                    now = time.monotonic()
+                    while accepted and accepted[0] < now - 60:
+                        accepted.popleft()
+                    if len(accepted) >= TX_RATE:
+                        return self._json(429, {"error": "too many transactions, try again later"})
                     Blockchain(s).submit(t)
+                    accepted.append(now)
                     return self._json(200, {"status": "accepted"})
-                except (ValidationError, ValueError, TypeError, KeyError) as e:
+                except (ValidationError, ValueError, TypeError, KeyError, RecursionError) as e:
                     return self._json(400, {"error": str(e)[:200]})
                 finally:
                     s.close()
@@ -197,7 +263,12 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0) -> ThreadingHTTPServer:
 
         do_PUT = do_DELETE = do_PATCH = _deny
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return _Server(("127.0.0.1", port), Handler)
+
+
+def _encode(obj) -> bytes:
+    # compact UTF-8: a block within MAX_BLOCK_BYTES (canonical) always fits into MAX_RESPONSE
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 # -- sync ------------------------------------------------------------------------------------
@@ -216,24 +287,25 @@ def sync(dd: DataDir, lock, peer: Peer) -> dict:
         if not isinstance(info.get("height"), int) or info["height"] <= ours:
             break
         batch = peer.blocks(ours + 1)
-        if not batch:
-            break
         with lock:
             s = SQLiteStorage(dd.db)
             try:
                 chain = Blockchain(s)
-                for b in batch:
-                    if s.height() >= 0 and isinstance(b, dict) and b.get("header", {}).get("height", -1) <= s.height():
-                        continue
-                    try:
-                        chain.accept_block(b)
-                    except (ValidationError, KeyError, TypeError, AttributeError) as e:
-                        raise PeerError(f"peer sent an invalid block – rejected ({e})") from None
+                for i, b in enumerate(batch):
+                    if b["header"]["height"] != ours + 1 + i:
+                        raise PeerError("peer sent blocks out of order")
+                    if b["header"]["height"] <= s.height():
+                        continue  # a concurrent sync stored it meanwhile
+                    chain.accept_block(b)
                     received += 1
+                if s.height() <= ours:  # every round must make progress, so a lying peer cannot keep us looping
+                    raise PeerError("peer sent no new blocks")
+            except PeerError:
+                raise
+            except Exception as e:  # anything a peer's data can trigger becomes PeerError, never a crash
+                raise PeerError(f"peer sent an invalid block – rejected ({str(e)[:200] or type(e).__name__})") from None
             finally:
                 s.close()
-        if len(batch) < MAX_BATCH:
-            break
     with lock:
         s = SQLiteStorage(dd.db)
         pending, height = s.mempool(), s.height()
@@ -260,7 +332,7 @@ def join(dd: DataDir, peer: Peer) -> str:
     s = SQLiteStorage(dd.db)
     try:
         Blockchain.from_genesis(s, first[0])
-    except (ValidationError, KeyError, TypeError) as e:
+    except Exception as e:  # any malformed peer data
         s.close()
         dd.db.unlink()
         raise PeerError(f"invalid genesis block ({e})") from None

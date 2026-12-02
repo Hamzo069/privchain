@@ -19,6 +19,7 @@ DOMAIN = b"privchain/block/v1"
 HEADER_FIELDS = {"version", "height", "timestamp", "prev_hash", "merkle_root", "tx_count", "consensus", "extra"}
 ZERO_HASH = "00" * 32
 MAX_TXS_PER_BLOCK = 1000
+MAX_BLOCK_BYTES = 4 * 1024 * 1024  # canonical size; keeps every block below the P2P response limit
 
 
 def merkle_root(tx_ids: list[str]) -> str:

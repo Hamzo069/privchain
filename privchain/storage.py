@@ -7,9 +7,13 @@ table is only an index into the block JSON, not a second source of truth.
 """
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 
 from .serialize import canonical, loads
+
+MEMPOOL_TTL = 24 * 3600  # pending txs whose own timestamp is older are dropped (spam must not stay forever)
+_LIVE = "json_extract(raw, '$.timestamp') >= ?"
 
 # Index i = migration to schema version i+1. Append only, never edit an applied migration.
 MIGRATIONS = [
@@ -124,18 +128,20 @@ class SQLiteStorage:
 
     def mempool_add(self, tx: dict) -> None:
         with self.db:
+            self.db.execute(f"DELETE FROM mempool WHERE NOT {_LIVE}", (_cutoff(),))
             seq = self.db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM mempool").fetchone()[0]
             self.db.execute("INSERT INTO mempool(id, raw, seq) VALUES (?,?,?)", (tx["id"], canonical(tx).decode(), seq))
 
     def mempool(self, limit: int = 1000) -> list[dict]:
-        return [loads(r[0]) for r in self.db.execute("SELECT raw FROM mempool ORDER BY seq LIMIT ?", (limit,))]
+        rows = self.db.execute(f"SELECT raw FROM mempool WHERE {_LIVE} ORDER BY seq LIMIT ?", (_cutoff(), limit))
+        return [loads(r[0]) for r in rows]
 
     def mempool_remove(self, tx_id: str) -> None:
         with self.db:
             self.db.execute("DELETE FROM mempool WHERE id=?", (tx_id,))
 
     def mempool_count(self) -> int:
-        return self.db.execute("SELECT COUNT(*) FROM mempool").fetchone()[0]
+        return self.db.execute(f"SELECT COUNT(*) FROM mempool WHERE {_LIVE}", (_cutoff(),)).fetchone()[0]
 
     # -- maintenance ---------------------------------------------------------
     def integrity_check(self) -> str:
@@ -159,6 +165,10 @@ class SQLiteStorage:
 
     def close(self) -> None:
         self.db.close()
+
+
+def _cutoff() -> int:
+    return int(time.time()) - MEMPOOL_TTL
 
 
 def _digest(tx: dict) -> str | None:

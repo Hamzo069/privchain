@@ -25,7 +25,7 @@ class Network:
             return
         port = self.dd.config().get("p2p_port") or free_port()  # stable, so a local test peer keeps its address
         self.dd.update_config(p2p_port=port)
-        self.server = p2p.make_p2p_server(self.dd, self.lock, port)
+        self.server = p2p.make_p2p_server(self.dd, self.lock, port, own_onion=lambda: self.onion)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self._stop.clear()
         self._ready.clear()
@@ -76,8 +76,8 @@ class Network:
             try:
                 result = p2p.sync(self.dd, self.lock, self.peer(addr))
                 self.peer_status[addr] = {"ok": True, "time": int(time.time()), **result}
-            except (p2p.PeerError, OSError) as e:
-                self.peer_status[addr] = {"ok": False, "time": int(time.time()), "error": str(e)}
+            except Exception as e:  # one bad peer must never stop syncing the others (or kill the sync thread)
+                self.peer_status[addr] = {"ok": False, "time": int(time.time()), "error": str(e)[:300] or type(e).__name__}
         return self.peer_status
 
     def status(self) -> dict:

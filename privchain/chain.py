@@ -6,7 +6,8 @@ from . import tx as txm
 from .consensus import ENGINES, Consensus, ConsensusError, ProofOfAuthority
 from .crypto import SigningKey
 from .ledger import Ledger, LedgerError
-from .storage import SQLiteStorage
+from .serialize import canonical
+from .storage import MEMPOOL_TTL, SQLiteStorage
 
 MAX_FUTURE_DRIFT = 120  # seconds a block timestamp may lie in the future
 
@@ -55,6 +56,12 @@ def validate_block(b: dict, prev: dict | None, consensus: Consensus, now: int | 
         raise ValidationError("extra must be an object")
     if not isinstance(txs, list) or len(txs) > blk.MAX_TXS_PER_BLOCK or h["tx_count"] != len(txs):
         raise ValidationError("tx_count does not match transactions")
+    try:
+        size = len(canonical(b))
+    except (ValueError, RecursionError) as e:  # floats, odd types, absurd nesting
+        raise ValidationError(f"block is not valid chain data ({type(e).__name__})") from None
+    if size > blk.MAX_BLOCK_BYTES:
+        raise ValidationError(f"block larger than {blk.MAX_BLOCK_BYTES} bytes")
     if not isinstance(h["timestamp"], int) or isinstance(h["timestamp"], bool):
         raise ValidationError("invalid timestamp")
     if prev is None:
@@ -143,6 +150,8 @@ class Blockchain:
             raise ValidationError(f"invalid transaction: {e}") from None
         if self.store.has_tx(t["id"]):
             raise ValidationError("transaction already known")
+        if t["timestamp"] < time.time() - MEMPOOL_TTL:
+            raise ValidationError("transaction expired (older than 24 hours)")
         try:  # token rules against confirmed + pending state
             Ledger.from_store(self.store, include_mempool=True).apply(t)
         except LedgerError as e:
@@ -153,10 +162,13 @@ class Blockchain:
     def produce_block(self, authority: SigningKey) -> dict:
         consensus = consensus_from_genesis(self.genesis, authority)
         prev = self.store.get_block(self.store.height())
-        txs, ledger = [], Ledger.from_store(self.store)
+        txs, ledger, size = [], Ledger.from_store(self.store), 4096  # 4096: header + framing reserve
         for t in self.store.mempool(blk.MAX_TXS_PER_BLOCK):
             try:
                 txm.validate(t)
+                size += len(canonical(t)) + 1
+                if size > blk.MAX_BLOCK_BYTES:
+                    break  # the rest waits for the next block
                 ledger.apply(t)
                 txs.append(t)
             except (txm.TxError, LedgerError):
