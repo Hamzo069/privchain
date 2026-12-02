@@ -22,9 +22,9 @@ from pathlib import Path
 from . import __version__, crypto
 
 REPO = "Hamzo069/privchain"
-# Public half of the release-signing key (private half lives only in the GitHub Actions secret).
-# Empty = updates disabled (dev builds).
-UPDATE_PUBKEY = ""
+# Public half of the release-signing key (private half lives only in the GitHub Actions secret,
+# used solely by the sign-and-publish job). Empty = updates disabled.
+UPDATE_PUBKEY = "1b586fa85490ff102a1707cb5ceeade5911746053d041c3f927e10fee0b36909"
 ASSET_RE = re.compile(r"^PrivChain-Setup-(\d+\.\d+\.\d+)\.exe$")
 MAX_DOWNLOAD = 200 * 1024 * 1024
 UA = {"User-Agent": "privchain-updater", "Accept": "application/vnd.github+json"}
