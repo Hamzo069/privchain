@@ -1,7 +1,7 @@
 """Wallet-side token operations, shared by the desktop app and the CLI."""
 from . import tx as txm
 from .chain import Blockchain, ValidationError
-from .ledger import Ledger
+from .ledger import Ledger, LedgerError
 from .wallet import Wallet
 
 
@@ -60,6 +60,36 @@ def token_list(store) -> list[dict]:
     led = Ledger.from_store(store)
     return [{"symbol": s, **i, "holders": sum(1 for (sym, _), v in led.balances.items() if sym == s and v > 0)}
             for s, i in sorted(led.tokens.items())]
+
+
+def history(store, wallet: Wallet) -> list[dict]:
+    """Token movements of this wallet, newest first: the net change of own balances per tx, so
+    self-transfers and change net out. Replays the ledger, so it always matches `balances`."""
+    mine = {k["address"] for k in wallet.keys()}
+    led, out = Ledger(), []
+
+    def apply(t, pending):
+        p = t["payload"]
+        if t["type"] not in ("token_create", "transfer"):
+            return led.apply(t)
+        sym = p["symbol"] if t["type"] == "token_create" else p["token"]
+        touched = mine & {p.get("to"), p.get("change"), txm.address(t["sender"])}
+        before = sum(led.balance(sym, a) for a in touched)
+        led.apply(t)
+        net = sum(led.balance(sym, a) for a in touched) - before
+        if net:
+            out.append({"id": t["id"], "time": t["timestamp"], "symbol": sym, "amount": abs(net),
+                        "direction": "in" if net > 0 else "out", "pending": pending})
+
+    for _, _, b in store.iter_blocks():
+        for t in b["txs"]:
+            apply(t, False)
+    for t in store.mempool():
+        try:
+            apply(t, True)
+        except LedgerError:
+            pass  # conflicting pending tx, skipped like in Ledger.from_store
+    return out[::-1]
 
 
 def address_balances(store, address: str) -> list[dict]:

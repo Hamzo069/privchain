@@ -172,7 +172,9 @@ class AppApiTest(unittest.TestCase):
         st, s = self.req("POST", "/api/token/send", {"symbol": "PUNKT", "to": to, "amount": 120, **pw})
         self.assertEqual((st, len(s["ids"])), (200, 1))
         self.req("POST", "/api/block", {"node_password": "nodepass1"})
-        bal = self.req("POST", "/api/token/balances", pw)[1]["tokens"][0]
+        res = self.req("POST", "/api/token/balances", pw)[1]
+        bal = res["tokens"][0]
+        self.assertEqual([(h["amount"], h["direction"]) for h in res["history"]], [(500, "in")])  # self-send nets 0
         self.assertEqual((bal["symbol"], bal["confirmed"]), ("PUNKT", 500))  # sent to own address -> still 500
         self.assertEqual(self.req("GET", f"/api/address/{to}")[1]["balances"], [{"symbol": "PUNKT", "balance": 120}])
         self.assertEqual(self.req("GET", "/api/tokens")[1]["tokens"][0]["holders"], 2)

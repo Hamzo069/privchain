@@ -101,6 +101,21 @@ class ChainTokenTest(ChainFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "not enough"):
             tokens.send(self.chain, other, "PUNKT", to, 51)
 
+    def test_history_nets_change_and_self_transfers(self):
+        other = Wallet.create(self.dir / "o", "password1")
+        hist = lambda w: [(h["symbol"], h["amount"], h["direction"], h["pending"]) for h in tokens.history(self.store, w)]
+        self.assertEqual(hist(self.wallet), [("PUNKT", 1000, "in", False)])  # token_create = initial supply in
+        tokens.send(self.chain, self.wallet, "PUNKT", tokens.receive_address(self.wallet), 400)  # to self: nets 0
+        out_id = tokens.send(self.chain, self.wallet, "PUNKT", tokens.receive_address(other), 300)[0]  # with change
+        self.assertEqual(hist(self.wallet), [("PUNKT", 300, "out", True), ("PUNKT", 1000, "in", False)])
+        self.chain.produce_block(self.authority)
+        tokens.send(self.chain, other, "PUNKT", tokens.receive_address(self.wallet), 50)
+        h = tokens.history(self.store, self.wallet)
+        self.assertEqual(hist(self.wallet), [("PUNKT", 50, "in", True), ("PUNKT", 300, "out", False),
+                                             ("PUNKT", 1000, "in", False)])
+        self.assertEqual((h[1]["id"], set(h[1])), (out_id, {"id", "time", "symbol", "amount", "direction", "pending"}))
+        self.assertEqual(hist(other), [("PUNKT", 50, "out", True), ("PUNKT", 300, "in", False)])
+
     def test_double_spend_in_mempool_rejected(self):
         holder = next(k for k in self.wallet.keys() if k["label"] == "receive")
         key = self.wallet.key_for(holder["address"])

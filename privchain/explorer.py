@@ -363,7 +363,7 @@ class WriteApi:
     def token_balances(self, b):
         wallet, s = self._wallet_and_store(b)
         try:
-            return {"tokens": tokens.balances(s, wallet)}
+            return {"tokens": tokens.balances(s, wallet), "history": tokens.history(s, wallet)}
         finally:
             s.close()
 
