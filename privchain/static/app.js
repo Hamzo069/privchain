@@ -107,6 +107,7 @@ function form(fields, submitLabel, onSubmit, btnClass = "primary") {
       continue;
     }
     const input = x.type === "textarea" ? el("textarea", { name: x.name, maxlength: "4096" })
+      : x.type === "select" ? el("select", { name: x.name }, ...x.options.map(([val, text]) => el("option", { value: val }, text)))
       : el("input", { type: x.type, name: x.name, autocomplete: x.type === "password" ? "off" : "on" });
     if (x.required) input.required = true;
     if (x.min) input.minLength = x.min;
@@ -126,7 +127,7 @@ function form(fields, submitLabel, onSubmit, btnClass = "primary") {
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const v = {};
-    for (const i of f.querySelectorAll("input, textarea")) v[i.name] = i.type === "checkbox" ? i.checked : i.value;
+    for (const i of f.querySelectorAll("input, textarea, select")) if (i.name) v[i.name] = i.type === "checkbox" ? i.checked : i.value;
     f.querySelectorAll("[aria-invalid]").forEach((i) => i.removeAttribute("aria-invalid"));
     btn.disabled = true; btn.setAttribute("aria-busy", "true"); out.replaceChildren();
     try {
@@ -180,7 +181,7 @@ document.querySelectorAll(".dev-lock").forEach((b) => b.addEventListener("click"
   try { setDev(await post("dev/lock")); } catch (e) { devLive.textContent = "Fehler: " + e.message; return; }
   await route(); focusTitle(); // forms show their password fields again
 }));
-const ICONS = { copy: "M9 9h11v11H9zM5 15H4V4h11v1", send: "M7 17L17 7M9 7h8v8", receive: "M17 7L7 17M15 17H7V9" };
+const ICONS = { copy: "M9 9h11v11H9zM5 15H4V4h11v1", qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2", send: "M7 17L17 7M9 7h8v8", receive: "M17 7L7 17M15 17H7V9" };
 function icon(d) { // inline SVG (stroke icon); SVG needs the namespaced constructor, so it cannot go through el()
   const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
   for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true", focusable: "false", class: "ico" }))
@@ -310,7 +311,7 @@ async function tokensPage() {
     el("td", {}, fmtNum(t.supply)), el("td", {}, String(t.holders))));
   const intro = el("p", {}, "Eigene Lern-Token ohne echten Geldwert. Die Blockchain prüft bei jeder Überweisung, ob genug Guthaben da ist – " +
     "doppelt ausgeben oder ins Minus gehen ist unmöglich.");
-  const parts = APP ? [pageHead("Wallet", "Lern-Token erstellen, ansehen und senden."), ...walletParts(intro)]
+  const parts = APP ? [pageHead("Wallet", "Lern-Token erstellen, ansehen und senden."), ...walletParts(intro, all.tokens)]
     : [pageHead("Token", "Lern-Token erstellen, ansehen und senden."), intro];
   parts.push(el("h2", {}, "Alle Token in dieser Blockchain"),
     all.tokens.length ? el("div", { class: "wrap" }, list) : el("p", {}, "Noch keine Token."));
@@ -319,11 +320,10 @@ async function tokensPage() {
 }
 
 // Wallet (app only): balance hero with Senden / Empfangen, token cards, history.
-function walletParts(intro) {
+function walletParts(intro, chainTokens) {
   const pw = { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" };
   const cards = el("div", { class: "token-cards" }, el("p", { class: "hint" }, "Nach dem Entsperren siehst du hier deine Token."));
-  const history = el("div", { class: "history" }, el("p", { class: "hint" }, "Nach dem Entsperren siehst du hier Ein- und Ausgänge."));
-  const symbolInput = () => view.querySelector("#send-panel [name=symbol]");
+  const hist = el("div", { class: "history" }, el("p", { class: "hint" }, "Nach dem Entsperren siehst du hier Ein- und Ausgänge."));
   const balance = el("div", { class: "balance", "aria-live": "polite" },
     form([pw], "Guthaben anzeigen", async (v, f) => {
       const r = await post("token/balances", { wallet_password: v.wallet_password });
@@ -339,7 +339,6 @@ function walletParts(intro) {
       balance.replaceChildren(el("p", { class: "balance-v" }, fmtNum(main.confirmed), " ", el("span", { class: "balance-sym" }, main.symbol)),
         el("p", { class: "balance-sub" }, main.name + (main.pending !== main.confirmed ? " · inkl. ausstehend " + fmtNum(main.pending) : "") +
           (r.tokens.length > 1 ? " · " + (r.tokens.length - 1) + " weitere Token unten" : "")));
-      if (symbolInput() && !symbolInput().value) symbolInput().value = main.symbol;
     }
     cards.replaceChildren(...(r.tokens.length ? r.tokens.map((t) => el("div", { class: "card token-card" },
       el("span", { class: "token-avatar", "aria-hidden": "true" }, t.symbol.slice(0, 2)),
@@ -347,13 +346,16 @@ function walletParts(intro) {
       el("p", { class: "token-amount" }, fmtNum(t.confirmed),
         t.pending !== t.confirmed ? el("span", { class: "hint" }, "inkl. ausstehend " + fmtNum(t.pending)) : ""))) :
       [el("p", { class: "hint" }, "Noch keine Token.")]));
-    history.replaceChildren(r.history ? historyList(r.history)
-      : el("p", { class: "hint" }, "Der Verlauf ist in dieser Version noch nicht verfügbar."));
+    hist.replaceChildren(historyList(r.history || []));
+    const sel = view.querySelector("#send-panel select[name=symbol]");
+    if (sel && r.tokens.length) sel.replaceChildren(...r.tokens.map((t) => el("option", { value: t.symbol },
+      t.symbol + " – " + t.name + " (" + fmtNum(t.pending) + ")")));
   }
   const panel = (id, ...kids) => el("section", { id, class: "wallet-panel", hidden: "" }, ...kids);
   const sendPanel = panel("send-panel", el("h2", {}, "Senden"),
     form([
-      { name: "symbol", type: "text", label: "Token-Kürzel", required: true },
+      chainTokens.length ? { name: "symbol", type: "select", label: "Token", options: chainTokens.map((t) => [t.symbol, t.symbol + " – " + t.name]) }
+        : { name: "symbol", type: "text", label: "Token-Kürzel", required: true },
       { name: "to", type: "text", label: "Empfänger-Adresse (pc1…)", required: true },
       { name: "amount", type: "number", label: "Menge", required: true },
       pw,
@@ -364,6 +366,8 @@ function walletParts(intro) {
       return el("span", {}, r.ids.length + " Überweisung(en) warten auf den nächsten Block. Der Rest deines Guthabens " +
         "geht dabei auf eine neue eigene Adresse (Wechselgeld). · ", link("#/new-block", "Jetzt Block erzeugen →"));
     }));
+  sendPanel.querySelector("[data-field=to]").after(scanner(sendPanel.querySelector("[name=to]")));
+  sendPanel.addEventListener("panelclose", () => stopScan());
   const recvOut = el("div", { class: "receive-out" });
   const recvPanel = panel("recv-panel", el("h2", {}, "Empfangen"),
     el("p", {}, "Gib für jede Zahlung eine neue Adresse heraus – so lässt sich nicht verknüpfen, wer dir was geschickt hat."),
@@ -374,7 +378,7 @@ function walletParts(intro) {
       const again = el("button", { type: "button" }, "Noch eine neue Adresse");
       again.addEventListener("click", () => { recvOut.replaceChildren(); f.hidden = false; f.querySelector("input, button").focus(); });
       recvOut.replaceChildren(el("div", { class: "receive-box" }, el("p", { class: "k" }, "Deine Adresse"),
-        el("p", { class: "addr-big" }, addr), copyButton(r.address, addr),
+        qrSvg(r.address, "QR-Code der Adresse"), el("p", { class: "addr-big" }, addr), copyButton(r.address, addr),
         el("p", { class: "hint" }, "Diese Adresse nur für eine Zahlung weitergeben. Klicken markiert die ganze Adresse."), again));
       f.hidden = true; // the address replaces the form; "Noch eine neue Adresse" brings it back
       return "";
@@ -385,8 +389,9 @@ function walletParts(intro) {
     b.addEventListener("click", () => {
       const open = target.hidden;
       target.hidden = !open; b.setAttribute("aria-expanded", String(open));
-      if (open) { other.hidden = true; b.parentNode.querySelectorAll("button").forEach((x) => x !== b && x.setAttribute("aria-expanded", "false"));
-        target.querySelector("input:not([type=checkbox])")?.focus(); }
+      if (!open) target.dispatchEvent(new Event("panelclose"));
+      if (open) { if (!other.hidden) other.dispatchEvent(new Event("panelclose")); other.hidden = true; b.parentNode.querySelectorAll("button").forEach((x) => x !== b && x.setAttribute("aria-expanded", "false"));
+        target.querySelector("input:not([type=checkbox]), select")?.focus(); }
     });
     return b;
   };
@@ -396,7 +401,7 @@ function walletParts(intro) {
       toggle("Empfangen", ICONS.receive, recvPanel, sendPanel)));
   return [hero, sendPanel, recvPanel,
     el("h2", {}, "Meine Token"), cards,
-    el("h2", {}, "Verlauf"), history,
+    el("h2", {}, "Verlauf"), hist,
     intro,
     el("details", {}, el("summary", {}, "Neuen Token erstellen"),
       el("p", {}, "Die Gesamtmenge wird einmalig festgelegt und landet komplett bei dir. Danach kann niemand – auch du nicht – " +
@@ -413,8 +418,214 @@ function walletParts(intro) {
         return el("span", {}, "Token " + r.symbol + " wartet auf den nächsten Block. · ", link("#/new-block", "Jetzt Block erzeugen →"));
       }))];
 }
+// --- QR code (encoder: byte mode, EC level M, versions 1–10; enough for addresses) ---------------------
+const QR_ECC = [10, 16, 26, 18, 24, 16, 18, 22, 22, 26], QR_BLOCKS = [1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
+const QR_ALIGN = [[], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+const QR_MASKS = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, (x) => x % 3 === 0, (x, y) => (x + y) % 3 === 0,
+  (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => (x * y) % 2 + (x * y) % 3 === 0,
+  (x, y) => ((x * y) % 2 + (x * y) % 3) % 2 === 0, (x, y) => ((x + y) % 2 + (x * y) % 3) % 2 === 0];
+const qrBit = (v, i) => ((v >>> i) & 1) === 1;
+function qrRaw(ver) { // data + EC codewords of a version
+  let r = (16 * ver + 128) * ver + 64;
+  if (ver >= 2) { const n = Math.floor(ver / 7) + 2; r -= (25 * n - 10) * n - 55; if (ver >= 7) r -= 36; }
+  return Math.floor(r / 8);
+}
+function gfMul(x, y) { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11d); z ^= ((y >>> i) & 1) * x; } return z; }
+function rsDivisor(deg) {
+  const r = Array(deg).fill(0); r[deg - 1] = 1; let root = 1;
+  for (let i = 0; i < deg; i++) {
+    for (let j = 0; j < deg; j++) { r[j] = gfMul(r[j], root); if (j + 1 < deg) r[j] ^= r[j + 1]; }
+    root = gfMul(root, 2);
+  }
+  return r;
+}
+function rsRemainder(data, div) {
+  const r = div.map(() => 0);
+  for (const b of data) { const f = b ^ r.shift(); r.push(0); div.forEach((c, i) => (r[i] ^= gfMul(c, f))); }
+  return r;
+}
+function qrPenalty(m) {
+  const n = m.length; let p = 0, dark = 0;
+  for (let y = 0; y < n; y++) for (const line of [m[y], m.map((row) => row[y])]) {
+    let run = 1;
+    for (let i = 1; i <= n; i++) { if (i < n && line[i] === line[i - 1]) run++; else { if (run >= 5) p += run - 2; run = 1; } }
+    const str = line.map(Number).join("");
+    for (const pat of ["10111010000", "00001011101"]) for (let k = str.indexOf(pat); k >= 0; k = str.indexOf(pat, k + 1)) p += 40;
+  }
+  for (let y = 0; y < n - 1; y++) for (let x = 0; x < n - 1; x++) {
+    const c = m[y][x]; if (c === m[y][x + 1] && c === m[y + 1][x] && c === m[y + 1][x + 1]) p += 3;
+  }
+  m.forEach((row) => row.forEach((c) => (dark += c)));
+  return p + Math.max(0, Math.ceil(Math.abs(dark * 20 - n * n * 10) / (n * n)) - 1) * 10;
+}
+function qrEncode(text) { // -> square boolean matrix (true = dark)
+  const bytes = [...new TextEncoder().encode(text)];
+  let ver = 1, cap;
+  for (;; ver++) {
+    if (ver > 10) throw new Error("Text zu lang für den QR-Code");
+    cap = qrRaw(ver) - QR_ECC[ver - 1] * QR_BLOCKS[ver - 1];
+    if (4 + (ver < 10 ? 8 : 16) + bytes.length * 8 <= cap * 8) break;
+  }
+  const bits = [], put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
+  put(4, 4); put(bytes.length, ver < 10 ? 8 : 16); bytes.forEach((b) => put(b, 8));
+  put(0, Math.min(4, cap * 8 - bits.length)); put(0, (8 - (bits.length % 8)) % 8);
+  for (let pad = 0xec; bits.length < cap * 8; pad ^= 0xec ^ 0x11) put(pad, 8);
+  const data = []; for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+  const nb = QR_BLOCKS[ver - 1], ecl = QR_ECC[ver - 1], raw = qrRaw(ver), nShort = nb - (raw % nb), shortLen = Math.floor(raw / nb);
+  const div = rsDivisor(ecl), blocks = [];
+  for (let i = 0, k = 0; i < nb; i++) {
+    const d = data.slice(k, (k += shortLen - ecl + (i < nShort ? 0 : 1))), e = rsRemainder(d, div);
+    if (i < nShort) d.push(0); // placeholder so all blocks interleave column by column
+    blocks.push(d.concat(e));
+  }
+  const words = [];
+  for (let i = 0; i < blocks[0].length; i++) blocks.forEach((b, j) => { if (i !== shortLen - ecl || j >= nShort) words.push(b[i]); });
+  const size = ver * 4 + 17, grid = () => [...Array(size)].map(() => Array(size).fill(false));
+  const m = grid(), fn = grid(), set = (x, y, d, mm = m) => { mm[y][x] = d; fn[y][x] = true; };
+  for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]]) for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+    const x = cx + dx, y = cy + dy, d = Math.max(Math.abs(dx), Math.abs(dy));
+    if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, d !== 2 && d !== 4);
+  }
+  const al = QR_ALIGN[ver - 1], na = al.length;
+  for (let i = 0; i < na; i++) for (let j = 0; j < na; j++) {
+    if ((i === 0 && j === 0) || (i === 0 && j === na - 1) || (i === na - 1 && j === 0)) continue;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(al[i] + dx, al[j] + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+  }
+  const format = (mask, mm) => { // EC level M = 0b00
+    let rem = mask; for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+    const b = ((mask << 10) | rem) ^ 0x5412;
+    for (let i = 0; i <= 5; i++) set(8, i, qrBit(b, i), mm);
+    set(8, 7, qrBit(b, 6), mm); set(8, 8, qrBit(b, 7), mm); set(7, 8, qrBit(b, 8), mm);
+    for (let i = 9; i < 15; i++) set(14 - i, 8, qrBit(b, i), mm);
+    for (let i = 0; i < 8; i++) set(size - 1 - i, 8, qrBit(b, i), mm);
+    for (let i = 8; i < 15; i++) set(8, size - 15 + i, qrBit(b, i), mm);
+    set(8, size - 8, true, mm);
+  };
+  format(0, m); // reserves the format area before data is placed
+  if (ver >= 7) {
+    let rem = ver; for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
+    const b = (ver << 12) | rem;
+    for (let i = 0; i < 18; i++) { const a = size - 11 + (i % 3), c = Math.floor(i / 3); set(a, c, qrBit(b, i)); set(c, a, qrBit(b, i)); }
+  }
+  let i = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) for (let j = 0; j < 2; j++) {
+      const x = right - j, y = ((right + 1) & 2) === 0 ? size - 1 - vert : vert;
+      if (!fn[y][x] && i < words.length * 8) { m[y][x] = qrBit(words[i >>> 3], 7 - (i & 7)); i++; }
+    }
+  }
+  let best = null, bestP = Infinity;
+  QR_MASKS.forEach((mask, k) => {
+    const mm = m.map((row, y) => row.map((c, x) => (fn[y][x] ? c : c !== mask(x, y))));
+    format(k, mm);
+    const p = qrPenalty(mm);
+    if (p < bestP) { bestP = p; best = mm; }
+  });
+  return best;
+}
+// --- end QR encoder ---
+function qrSvg(text, label) { // dark on white in both themes, 4-module quiet zone
+  const m = qrEncode(text), n = m.length + 8, ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg"), bg = document.createElementNS(ns, "rect"), path = document.createElementNS(ns, "path");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 " + n + " " + n, class: "qr", role: "img", "aria-label": label,
+    "shape-rendering": "crispEdges" })) svg.setAttribute(k, v);
+  for (const [k, v] of Object.entries({ width: n, height: n, class: "qr-bg" })) bg.setAttribute(k, v);
+  let d = "";
+  m.forEach((row, y) => row.forEach((c, x) => { if (c) d += "M" + (x + 4) + " " + (y + 4) + "h1v1h-1z"; }));
+  path.setAttribute("d", d); path.setAttribute("class", "qr-fg");
+  svg.append(bg, path);
+  return svg;
+}
+
+// --- QR scan for "Senden": camera or image (file / paste); fills only a valid address, never sends ---------
+let stopScan = () => {}, onPaste = null;
+document.addEventListener("paste", (ev) => onPaste && onPaste(ev));
+const loadJsQR = () => window.jsQR ? Promise.resolve() : new Promise((ok, fail) => {
+  const sc = el("script", { src: "/jsQR.js" });
+  sc.addEventListener("load", ok); sc.addEventListener("error", () => fail(new Error("QR-Leser konnte nicht geladen werden.")));
+  document.head.append(sc);
+});
+function scanner(toInput) {
+  const status = el("p", { class: "scan-status", role: "status" });
+  const video = el("video", { class: "scan-video", muted: "", playsinline: "", hidden: "", "aria-label": "Kamerabild" });
+  const canvas = el("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const camBtn = el("button", { type: "button" }, "Kamera starten"), stopBtn = el("button", { type: "button", hidden: "" }, "Stop");
+  const file = el("input", { type: "file", accept: "image/*", id: "scan-file-" + ++hintId, class: "sr-only" });
+  const box = el("div", { class: "scan-box", id: "scan-box", hidden: "" },
+    el("div", { class: "row" }, camBtn, stopBtn, file, el("label", { class: "btn", for: file.id }, "Aus Bild")),
+    el("p", { class: "hint" }, "Oder ein Bild mit dem QR-Code mit Strg+V einfügen."), video, status);
+  const open = el("button", { type: "button", class: "scan-open", "aria-expanded": "false", "aria-controls": "scan-box" },
+    icon(ICONS.qr), "QR-Code scannen");
+  let stream = null, frame = 0, lastText = "";
+  const say = (t) => { status.textContent = t; };
+  const decode = (src, w, h) => {
+    const k = Math.min(1, 1600 / Math.max(w, h)); canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+    ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+    const r = window.jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+    return r && r.data.trim();
+  };
+  const accept = (text) => { // true when a valid address was taken over
+    const a = text.toLowerCase();
+    if (!/^pc1[0-9a-f]{40}$/.test(a)) { if (text !== lastText) say("QR-Code erkannt, aber keine PrivChain-Adresse (pc1…)."); lastText = text; return false; }
+    toInput.value = a; toInput.removeAttribute("aria-invalid");
+    say("Adresse übernommen: " + short(a) + ". Bitte prüfen, dann Menge eingeben und senden.");
+    stop(); toInput.focus();
+    return true;
+  };
+  function stop() {
+    cancelAnimationFrame(frame);
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null; video.srcObject = null; video.hidden = true; stopBtn.hidden = true; camBtn.hidden = false;
+  }
+  function close() { stop(); onPaste = null; box.hidden = true; open.setAttribute("aria-expanded", "false"); }
+  stopScan = close;
+  const tick = () => {
+    if (!stream) return;
+    if (video.readyState >= 2) { const t = decode(video, video.videoWidth, video.videoHeight); if (t && accept(t)) return; }
+    frame = requestAnimationFrame(tick);
+  };
+  camBtn.addEventListener("click", async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return say("Keine Kamera verfügbar. Nutze „Aus Bild“.");
+    try {
+      await loadJsQR();
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      if (box.hidden) return s.getTracks().forEach((t) => t.stop()); // closed while waiting for permission
+      stream = s; video.srcObject = s; video.hidden = false; await video.play();
+      camBtn.hidden = true; stopBtn.hidden = false; stopBtn.focus(); lastText = "";
+      say("Kamera läuft. Halte den QR-Code der Adresse ins Bild.");
+      tick();
+    } catch (e) {
+      stop();
+      say(e.name === "NotAllowedError" ? "Kamerazugriff verweigert. Erlaube die Kamera oder nutze „Aus Bild“."
+        : e.name === "NotFoundError" || e.name === "OverconstrainedError" ? "Keine Kamera gefunden. Nutze „Aus Bild“."
+        : "Kamera konnte nicht gestartet werden: " + e.message);
+    }
+  });
+  stopBtn.addEventListener("click", () => { stop(); say("Kamera gestoppt."); camBtn.focus(); });
+  const fromImage = async (blob) => {
+    try {
+      await loadJsQR();
+      const bmp = await createImageBitmap(blob), t = decode(bmp, bmp.width, bmp.height); bmp.close();
+      lastText = "";
+      if (!t) say("Kein QR-Code im Bild gefunden."); else accept(t);
+    } catch (e) { say("Bild konnte nicht gelesen werden: " + e.message); }
+  };
+  file.addEventListener("change", () => { if (file.files[0]) fromImage(file.files[0]); file.value = ""; });
+  open.addEventListener("click", () => {
+    if (!box.hidden) return close();
+    box.hidden = false; open.setAttribute("aria-expanded", "true"); say("");
+    onPaste = (ev) => {
+      const item = [...(ev.clipboardData?.items || [])].find((x) => x.type.startsWith("image/"));
+      if (item) { ev.preventDefault(); fromImage(item.getAsFile()); }
+    };
+  });
+  return el("div", { class: "scan" }, open, box);
+}
+
 // History rows: direction is shown by arrow icon, the word Eingang/Ausgang and the sign – never by colour alone.
-// Expects [{id, time, symbol, amount, direction: "in"|"out", pending}] (shortcut: server does not send it yet).
+// Items from /api/token/balances: [{id, time, symbol, amount, direction: "in"|"out", pending}], newest first.
 function historyList(items) {
   if (!items.length) return el("p", { class: "hint" }, "Noch keine Ein- oder Ausgänge.");
   return el("ul", { class: "tx-list" }, ...items.map((h) => {
@@ -1257,7 +1468,7 @@ async function route(ev) {
     else a.removeAttribute("aria-current");
   }
   if (ev) setMenu(false, false);
-  clearInterval(bvTimer);
+  clearInterval(bvTimer); stopScan();
   document.body.classList.remove("setup");
   if (APP) await refreshDev();
   if (APP) api("status").then((s) => {
