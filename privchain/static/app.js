@@ -140,12 +140,17 @@ function wordsPage(words, title) {
     el("div", { class: "actions" }, next));
 }
 
-function wordsSettings(st) {
+function wordsSettings(st, creator) {
   const box = el("div", {}, el("h2", {}, "Wiederherstellungs-Wörter"));
   if (st.recovery_words) {
     box.append(el("p", {}, "Neue Transaktionsschlüssel werden aus deinen 24 Wörtern abgeleitet und lassen sich damit wiederherstellen."),
-      form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true }], "Wörter anzeigen",
-        async (v) => { wordsPage((await post("words/show", { wallet_password: v.wallet_password })).words, "Erinnerung"); return ""; }));
+      // creator: the words also yield the node key, so the node password is required too
+      form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true },
+        ...(creator ? [{ name: "node_password", type: "password", label: "Node-Passwort", required: true }] : [])], "Wörter anzeigen",
+        async (v, f) => {
+          const r = await post("words/show", { wallet_password: v.wallet_password, node_password: v.node_password });
+          clearPasswords(f); wordsPage(r.words, "Erinnerung"); return "";
+        }));
   } else {
     box.append(el("p", {}, "Noch nicht eingerichtet. Danach erzeugte Transaktionsschlüssel lassen sich mit 24 Wörtern wiederherstellen. " +
       "Bereits vorhandene Schlüssel und der Node-Schlüssel dieser Kette sind nur über Backups gesichert."),
@@ -435,7 +440,7 @@ async function settingsPage() {
       : "Diese Version wurde ohne Update-Schlüssel gebaut – Updates sind deaktiviert."),
     el("label", { class: "row" }, toggle, "Beim Start automatisch nach Updates suchen"),
     el("div", { class: "actions" }, checkBtn), updOut,
-    wordsSettings(st),
+    wordsSettings(st, (await api("status")).authority),
     el("h2", {}, "Datensicherung"),
     kv([["Datenordner", el("span", { class: "mono" }, st.data_dir)], ["Backup-Ordner", el("span", { class: "mono" }, st.backup_dir)]]),
     el("div", { class: "actions" }, bkBtn), bkOut,

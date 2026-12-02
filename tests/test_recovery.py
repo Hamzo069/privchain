@@ -77,6 +77,36 @@ class RecoveryTest(unittest.TestCase):
             node.recover(self.dd, store, words, "short")
         store.close()
 
+    def test_creator_user_wallet_cannot_derive_node_key(self):
+        _, words = node.initialize(self.dd, "nodepass1", "walletpass1")
+        w = Wallet.load(self.dd.user_wallet, "walletpass1")
+        self.assertIsNone(w.words)
+        self.assertEqual(Wallet.load(self.dd.node_key, "nodepass1").words, words)
+        self.assertEqual(w.new_key().public_hex, crypto.derive_key(seed(words), user_path(0)).public_hex)
+        with self.assertRaises(WalletError):
+            w.set_words(new_words())  # branch counts as recovery words
+
+    def test_recover_receive_only_keys_and_issuer(self):
+        from privchain import certs, tokens
+        _, words = node.initialize(self.dd, "nodepass1", "walletpass1")
+        store = SQLiteStorage(self.dd.db)
+        chain = Blockchain(store)
+        w = Wallet.load(self.dd.user_wallet, "walletpass1")
+        tokens.create_token(chain, w, "PKT", "Punkte", 1000)   # keys 0 (issuer, sender) and 1 (holder, receive only)
+        tokens.send(chain, w, "PKT", tokens.receive_address(w), 100)  # 2: to, 3: change (key 1 is sender)
+        doc = certs.issue(chain, w, self.dd.certs, "Me", "Kurs", "Max")          # 4: issuer
+        chain.produce_block(Wallet.load(self.dd.node_key, "nodepass1").first_key())
+        before = tokens.balances(store, w)
+        node.recover(self.dd, store, words, "newpass12", "newnode12")
+        rw = Wallet.load(self.dd.user_wallet, "newpass12")
+        self.assertEqual(len(rw.keys()), 5)
+        self.assertEqual(tokens.balances(store, rw), before)
+        self.assertIsNone(rw.words)  # creator: words only in node.wallet
+        self.assertEqual(Wallet.load(self.dd.node_key, "newnode12").words, words)
+        self.assertEqual(certs.issuer_key(rw).public_hex, store.get_tx(doc["tx"])[0]["sender"])
+        certs.revoke(chain, rw, doc["tx"])  # old certificate can still be revoked
+        store.close()
+
     def test_legacy_chain_node_key_not_recoverable(self):
         authority = crypto.SigningKey()  # chain created by 1.0–1.3 (random authority)
         store = SQLiteStorage(self.dd.db)

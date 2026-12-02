@@ -45,7 +45,7 @@ def initialize(dd: DataDir, node_password: str, wallet_password: str) -> tuple[s
     from . import crypto
     from .chain import Blockchain
     from .storage import SQLiteStorage
-    from .wallet import NODE_PATH, Wallet, WalletError, new_words, seed
+    from .wallet import NODE_PATH, Wallet, WalletError, new_words, seed, user_branch
 
     if dd.db.exists() or dd.node_key.exists() or dd.user_wallet.exists():
         raise WalletError(f"{dd.root} already contains a chain")
@@ -53,9 +53,10 @@ def initialize(dd: DataDir, node_password: str, wallet_password: str) -> tuple[s
         raise WalletError("password must have at least 8 characters")
     words = new_words()
     authority = crypto.derive_key(seed(words), NODE_PATH)
-    node = Wallet.create(dd.node_key, node_password)
+    # the words (-> authority key) live only in node.wallet; user.wallet gets the user branch
+    node = Wallet.create(dd.node_key, node_password, words=words)
     node.add_key(authority, "authority")
-    Wallet.create(dd.user_wallet, wallet_password, words=words)
+    Wallet.create(dd.user_wallet, wallet_password, branch=user_branch(words))
     store = SQLiteStorage(dd.db)
     try:
         g = Blockchain.initialize(store, authority).genesis
@@ -72,17 +73,22 @@ def recover(dd: DataDir, store, words: str, wallet_password: str, node_password:
     """Rebuild user.wallet (and node.wallet, if derivable) from recovery words.
     Existing wallet files are renamed, never overwritten."""
     from . import crypto
-    from .wallet import NODE_PATH, Wallet, WalletError, check_words, seed, user_path
+    from .tx import address
+    from .wallet import NODE_PATH, Wallet, WalletError, check_words, seed, user_branch, user_path
 
     words = check_words(words)
     if len(wallet_password) < 8:
         raise WalletError("password must have at least 8 characters")
     s = seed(words)
-    senders = {t["sender"] for _, _, b in store.iter_blocks() for t in b["txs"]} | {t["sender"] for t in store.mempool()}
+    txs = [t for _, _, b in store.iter_blocks() for t in b["txs"]] + store.mempool()
+    senders = {t["sender"] for t in txs}
+    # keys that only ever received tokens appear by address (token_create.to, transfer.to/.change)
+    receivers = {t["payload"].get(f) for t in txs if t["type"] in ("token_create", "transfer") for f in ("to", "change")}
+    issuers = {t["sender"] for t in txs if t["type"] == "cert_issue"}
     found, i, misses = [], 0, 0
     while misses < GAP_LIMIT:
         k = crypto.derive_key(s, user_path(i))
-        if k.public_hex in senders:
+        if k.public_hex in senders or address(k.public_hex) in receivers:
             found.append((i, k))
             misses = 0
         else:
@@ -98,11 +104,13 @@ def recover(dd: DataDir, store, words: str, wallet_password: str, node_password:
     for f in targets:
         if f.exists():
             f.replace(f.with_name(f"{f.name}.before-recovery-{stamp}"))
-    w = Wallet.create(dd.user_wallet, wallet_password, words=words)
+    # creator: words only in node.wallet (see initialize); participant: words in user.wallet
+    w = Wallet.create(dd.user_wallet, wallet_password, words=None if node_ok else words,
+                      branch=user_branch(words) if node_ok else None)
     for index, k in found:
-        w.add_key(k, "recovered", index)
+        w.add_key(k, "issuer" if k.public_hex in issuers else "recovered", index)
     if node_ok:
-        Wallet.create(dd.node_key, node_password).add_key(authority, "authority")
+        Wallet.create(dd.node_key, node_password, words=words).add_key(authority, "authority")
     dd.update_config(recovery_words=True)
     return {"keys_recovered": len(found), "node_key_recovered": node_ok}
 

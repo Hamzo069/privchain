@@ -9,6 +9,7 @@ from unittest import mock
 from privchain import crypto, updater
 from privchain.explorer import WriteApi, make_server
 from privchain.node import DataDir
+from privchain.wallet import NODE_PATH, Wallet, seed, user_path
 from tests.helpers import FAST_KDF
 
 TOKEN = "t" * 43
@@ -118,8 +119,13 @@ class AppApiTest(unittest.TestCase):
         words = r["words"]
         self.assertEqual(len(words.split()), 24)
         self.assertTrue(self.req("POST", "/api/settings")[1]["recovery_words"])
-        self.assertEqual(self.req("POST", "/api/words/show", {"wallet_password": "walletpass1"})[1]["words"], words)
-        self.assertEqual(self.req("POST", "/api/words/show", {"wallet_password": "wrongpass"})[0], 400)
+        both = {"wallet_password": "walletpass1", "node_password": "nodepass1"}
+        self.assertEqual(self.req("POST", "/api/words/show", both)[1]["words"], words)
+        self.assertEqual(self.req("POST", "/api/words/show", {**both, "wallet_password": "wrongpass"})[0], 400)
+        # creator: the wallet password alone must not reveal the words (they derive the authority key)
+        self.assertEqual(self.req("POST", "/api/words/show", {"wallet_password": "walletpass1"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/words/show", {**both, "node_password": "wrongpass"})[0], 400)
+        self.assertIsNone(Wallet.load(self.dd.user_wallet, "walletpass1").words)
         self.assertEqual(self.req("POST", "/api/words/setup", {"wallet_password": "walletpass1"})[0], 400)  # already set
         tx = self.req("POST", "/api/tx", {"text": "a", "wallet_password": "walletpass1"})[1]
         self.req("POST", "/api/block", {"node_password": "nodepass1"})
@@ -133,6 +139,22 @@ class AppApiTest(unittest.TestCase):
         self.assertTrue(list(self.dd.root.glob("user.wallet.before-recovery-*")))  # old file kept
         self.assertTrue(self.req("GET", "/api/validate")[1]["ok"])
         self.assertTrue(tx["address"])
+
+    def test_words_show_migrates_old_creator_wallet(self):
+        words = self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})[1]["words"]
+        self.dd.user_wallet.unlink()  # 1.4–1.8 layout: words in user.wallet, node.wallet without words
+        old = Wallet.create(self.dd.user_wallet, "walletpass1", words=words)
+        k0 = old.new_key()
+        self.dd.node_key.unlink()
+        Wallet.create(self.dd.node_key, "nodepass1").add_key(crypto.derive_key(seed(words), NODE_PATH), "authority")
+        both = {"wallet_password": "walletpass1", "node_password": "nodepass1"}
+        self.assertEqual(self.req("POST", "/api/words/show", both)[1]["words"], words)
+        w = Wallet.load(self.dd.user_wallet, "walletpass1")
+        self.assertIsNone(w.words)
+        self.assertEqual(Wallet.load(self.dd.node_key, "nodepass1").words, words)
+        self.assertEqual(w.key_for(k0.public_hex).public_hex, k0.public_hex)
+        self.assertEqual(w.new_key().public_hex, crypto.derive_key(seed(words), user_path(1)).public_hex)  # same keys
+        self.assertEqual(self.req("POST", "/api/words/show", both)[1]["words"], words)
 
     def test_token_flow(self):
         self.req("POST", "/api/init", {"node_password": "nodepass1", "wallet_password": "walletpass1"})

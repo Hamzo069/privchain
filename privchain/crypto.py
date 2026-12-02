@@ -62,14 +62,22 @@ class SigningKey:
     __str__ = __repr__
 
 
-def derive_key(seed: bytes, path: tuple[int, ...]) -> SigningKey:
-    """SLIP-0010 Ed25519 derivation. Ed25519 only supports hardened children, so every index is hardened."""
-    i = hmac.new(b"ed25519 seed", seed, hashlib.sha512).digest()
-    key, chain = i[:32], i[32:]
+def derive_node(seed: bytes | None, path: tuple[int, ...], parent: tuple[bytes, bytes] | None = None
+                ) -> tuple[bytes, bytes]:
+    """SLIP-0010 Ed25519 derivation -> (private key, chain code), from the seed or from a stored parent node.
+    Ed25519 only supports hardened children, so every index is hardened."""
+    if parent is None:
+        i = hmac.new(b"ed25519 seed", seed, hashlib.sha512).digest()
+        parent = i[:32], i[32:]
+    key, chain = parent
     for index in path:
         i = hmac.new(chain, b"\x00" + key + (index | 0x80000000).to_bytes(4, "big"), hashlib.sha512).digest()
         key, chain = i[:32], i[32:]
-    return SigningKey(key)
+    return key, chain
+
+
+def derive_key(seed: bytes, path: tuple[int, ...]) -> SigningKey:
+    return SigningKey(derive_node(seed, path)[0])
 
 
 def verify(pub_hex: str, sig_hex: str, msg: bytes) -> bool:

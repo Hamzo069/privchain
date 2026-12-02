@@ -435,7 +435,17 @@ class WriteApi:
 
     # -- recovery words ---------------------------------------------------------
     def words_show(self, b):
-        words = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password")).words
+        user = Wallet.load(self.dd.user_wallet, _str(b, "wallet_password"))
+        words = user.words
+        if self.dd.node_key.exists():  # the words also yield the authority key: node password required
+            nw = Wallet.load(self.dd.node_key, _str(b, "node_password"))
+            # migrate 1.4–1.8 creator wallets (also an old user.wallet copied back from a backup):
+            # words live only in node.wallet, user.wallet keeps just the user-key branch
+            if words and nw.words in (None, words):
+                if not nw.words:
+                    nw.set_words(words)
+                user.words_to_branch()
+            words = user.words or nw.words
         if not words:
             raise WalletError("no recovery words set up yet")
         return {"words": words}
