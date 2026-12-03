@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from . import __version__, certs
 from .chain import Blockchain
-from .explorer import MAX_BODY, SECURITY_HEADERS, ValidationError, _str, anchor_info
+from .explorer import MAX_BODY, LocalServer, SECURITY_HEADERS, ValidationError, _str, anchor_info
 from .storage import SQLiteStorage
 from .wallet import Wallet
 
@@ -185,6 +185,6 @@ def make_ext_handler(api: ExtApi, port: int):
 
 
 def make_ext_server(write, port: int = DEFAULT_PORT) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("127.0.0.1", port), None)  # loopback only, never configurable
+    srv = LocalServer(("127.0.0.1", port), None)  # loopback only, never configurable
     srv.RequestHandlerClass = make_ext_handler(ExtApi(write), srv.server_address[1])
     return srv

@@ -12,6 +12,7 @@ Security properties:
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import threading
@@ -772,13 +773,18 @@ def make_handler(api: Api, port: int, write: WriteApi | None = None, token: str 
     return Handler
 
 
+class LocalServer(ThreadingHTTPServer):
+    # on Windows SO_REUSEADDR lets a second socket bind a port that is in use (port sharing/hijack)
+    allow_reuse_address = os.name != "nt"
+
+
 def make_server(data_dir: DataDir, host: str = "127.0.0.1", port: int = 8765,
                 write: WriteApi | None = None, token: str | None = None) -> ThreadingHTTPServer:
     if host not in LOOPBACK:
         raise ValueError("the explorer only binds to loopback addresses")
     if write is not None and (not token or len(token) < 32):
         raise ValueError("write access needs a strong session token")
-    srv = ThreadingHTTPServer((host, port), None)
+    srv = LocalServer((host, port), None)
     srv.RequestHandlerClass = make_handler(Api(data_dir, write.network if write else None),
                                            srv.server_address[1], write, token)
     return srv
