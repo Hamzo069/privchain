@@ -48,12 +48,12 @@ class CertTest(ChainFixture, unittest.TestCase):
 
     def test_revoke_rules(self):
         intruder = Wallet.create(self.dir / "x", "password1")
-        with self.assertRaisesRegex(ValidationError, "only the issuer"):
+        with self.assertRaisesRegex(ValidationError, "Nur der Aussteller"):
             certs.revoke(self.chain, intruder, self.doc["tx"])
-        with self.assertRaisesRegex(ValidationError, "unknown certificate"):
+        with self.assertRaisesRegex(ValidationError, "Unbekanntes Zertifikat"):
             certs.revoke(self.chain, self.wallet, "ab" * 32)
         certs.revoke(self.chain, self.wallet, self.doc["tx"])
-        with self.assertRaisesRegex(ValidationError, "already revoked"):
+        with self.assertRaisesRegex(ValidationError, "bereits widerrufen"):
             certs.revoke(self.chain, self.wallet, self.doc["tx"])     # second one in mempool
         self.chain.produce_block(self.authority)
         r = certs.verify(self.store, self.doc)
@@ -64,7 +64,7 @@ class CertTest(ChainFixture, unittest.TestCase):
 
     def test_duplicate_issue_rejected(self):
         t = txm.create(crypto.SigningKey(), "cert_issue", {"digest": certs.digest(self.doc["content"])})
-        with self.assertRaisesRegex(ValidationError, "already issued"):
+        with self.assertRaisesRegex(ValidationError, "bereits ausgestellt"):
             self.chain.submit(t)
 
 

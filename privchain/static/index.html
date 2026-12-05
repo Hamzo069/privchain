@@ -22,7 +22,7 @@
   <span id="brand-sub" class="pill">Explorer · nur lesend</span>
   <div class="devmode" hidden><span class="pill warn">Entwicklermodus aktiv</span> <button type="button" class="dev-lock danger" aria-label="Entwicklermodus sperren">Sperren</button></div>
   <form id="search" role="search">
-    <input id="q" type="search" placeholder="Blockhöhe, Hash, Transaktions-ID oder Adresse" aria-label="Suche" autocomplete="off">
+    <input id="q" type="search" placeholder="Block, Hash, Adresse …" aria-label="Suche nach Blockhöhe, Hash, Transaktions-ID oder Adresse" autocomplete="off">
     <p id="search-msg" class="hint" aria-live="polite"></p>
   </form>
   <div id="appnav">
@@ -54,10 +54,11 @@
 <dialog id="dev-warn" aria-labelledby="dev-warn-t" aria-describedby="dev-warn-d">
   <h2 id="dev-warn-t">Entwicklermodus einschalten?</h2>
   <div id="dev-warn-d">
-    <p>Die App merkt sich dann deine Passwörter. <strong>Jeder, der diese App geöffnet hat, kann ohne Passwort</strong> Token senden,
-      Blöcke erzeugen, die Wiederherstellungs-Wörter ansehen und alles andere tun, wofür sonst ein Passwort nötig ist.</p>
-    <p>Der Entwicklermodus endet, sobald du „Sperren“ wählst oder die App beendest. Die Passwörter liegen nur im Arbeitsspeicher
-      der App, nie im Browser. Nur auf dem eigenen PC zum Ausprobieren verwenden.</p>
+    <p>Nutze ihn nur auf deinem eigenen PC zum Ausprobieren. Die App merkt sich dann deine Passwörter. <strong>Jeder, der diese App geöffnet hat, kann ohne Passwort</strong> Token senden,
+      Blöcke erzeugen, die Wiederherstellungswörter ansehen und alles andere tun, wofür sonst ein Passwort nötig ist.
+      Externe Apps mit API-Schlüssel können dann ebenfalls ohne Passwort Zertifikate ausstellen, widerrufen und Dateien notarisieren.</p>
+    <p>Es gibt kein Zeitlimit: Der Entwicklermodus endet erst, wenn du „Sperren“ wählst oder die App beendest. Die Passwörter liegen nur im Arbeitsspeicher
+      der App, nie im Browser. Schadsoftware auf diesem PC kann sie dort auslesen.</p>
   </div>
   <form method="dialog" class="form-actions">
     <button value="cancel" autofocus>Abbrechen</button>

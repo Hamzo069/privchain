@@ -66,7 +66,7 @@ class Socks5Test(unittest.TestCase):
             c.close()
 
         threading.Thread(target=refusing_tor, daemon=True).start()
-        with self.assertRaisesRegex(p2p.PeerError, "SOCKS error 4"):
+        with self.assertRaisesRegex(p2p.PeerError, "SOCKS-Fehler 4"):
             p2p.socks5_connect(srv.getsockname()[1], "c" * 56 + ".onion", 7777, timeout=5)
         srv.close()
 
@@ -128,7 +128,7 @@ class TwoNodesTest(unittest.TestCase):
         # B is a follower: it cannot produce blocks
         st, err = self.call(self.wb, "/api/block", {"node_password": "x"})
         self.assertEqual(st, 400)
-        self.assertIn("only the creator", err["error"])
+        self.assertIn("Nur der Ersteller", err["error"])
         # A pays B; B learns about it after A produces a block
         to_b = self.call(self.wb, "/api/token/receive", {"wallet_password": "walletpass2"})[1]["address"]
         self.call(self.wa, "/api/token/send", {"symbol": "PUNKT", "to": to_b, "amount": 40, "wallet_password": "walletpass1"})
@@ -158,7 +158,7 @@ class TwoNodesTest(unittest.TestCase):
         node.initialize(other, "nodepass1", "walletpass1")
         srv = p2p.make_p2p_server(other, threading.Lock())
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        with self.assertRaisesRegex(p2p.PeerError, "different blockchain"):
+        with self.assertRaisesRegex(p2p.PeerError, "andere Blockchain"):
             p2p.sync(self.b, self.wb.lock, p2p.Peer(f"127.0.0.1:{srv.server_address[1]}"))
         srv.shutdown()
         srv.server_close()
@@ -172,7 +172,7 @@ class TwoNodesTest(unittest.TestCase):
         s.db.execute("UPDATE blocks SET raw=? WHERE height=1", (canonical(b1).decode(),))
         s.db.commit()
         s.close()
-        with self.assertRaisesRegex(p2p.PeerError, "invalid block"):
+        with self.assertRaisesRegex(p2p.PeerError, "ungültigen Block"):
             p2p.sync(self.b, self.wb.lock, p2p.Peer(self.addr_a))
         s = SQLiteStorage(self.b.db)
         self.assertEqual(s.height(), 0)                     # nothing was taken over

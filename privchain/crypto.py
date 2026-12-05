@@ -90,13 +90,13 @@ def verify(pub_hex: str, sig_hex: str, msg: bytes) -> bool:
 
 def check_kdf_params(kdf: dict) -> None:
     if kdf.get("alg", "argon2id") != "argon2id":
-        raise CryptoError("unsupported KDF")
+        raise CryptoError("Nicht unterstützte KDF.")
     for name, (lo, hi) in _KDF_LIMITS.items():
         v = kdf.get(name)
         if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
-            raise CryptoError(f"KDF parameter {name} out of range")
+            raise CryptoError(f"KDF-Parameter {name} außerhalb des erlaubten Bereichs.")
     if kdf["m"] < 8 * kdf["p"]:
-        raise CryptoError("KDF memory too small for lanes")
+        raise CryptoError("KDF-Speicher zu klein für die Anzahl der Lanes.")
 
 
 def _derive(password: str, salt: bytes, kdf: dict) -> bytes:
@@ -108,7 +108,7 @@ def _derive(password: str, salt: bytes, kdf: dict) -> bytes:
 def seal(password: str, plaintext: bytes, aad: bytes = b"", kdf: dict | None = None) -> dict:
     """Password-based authenticated encryption: Argon2id -> AES-256-GCM."""
     if not password:
-        raise CryptoError("empty password")
+        raise CryptoError("Passwort ist leer.")
     kdf = dict(kdf or DEFAULT_KDF)
     salt, nonce = random_bytes(16), random_bytes(12)
     ct = AESGCM(_derive(password, salt, kdf)).encrypt(nonce, plaintext, aad)
@@ -120,10 +120,10 @@ def open_sealed(password: str, box: dict, aad: bytes = b"") -> bytes:
     try:
         kdf, c = box["kdf"], box["cipher"]
         if c["alg"] != "aes-256-gcm":
-            raise CryptoError("unsupported cipher")
+            raise CryptoError("Nicht unterstütztes Verschlüsselungsverfahren.")
         key = _derive(password, bytes.fromhex(kdf["salt"]), kdf)
         return AESGCM(key).decrypt(bytes.fromhex(c["nonce"]), bytes.fromhex(c["ct"]), aad)
     except InvalidTag:
-        raise CryptoError("wrong password or corrupted data") from None
+        raise CryptoError("Falsches Passwort oder beschädigte Daten.") from None
     except (KeyError, TypeError, ValueError) as e:
-        raise CryptoError(f"malformed encrypted box: {e}") from None
+        raise CryptoError(f"Fehlerhafte verschlüsselte Daten: {e}") from None

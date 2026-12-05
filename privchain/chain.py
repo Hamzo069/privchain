@@ -37,7 +37,7 @@ def consensus_from_genesis(genesis: dict, key: SigningKey | None = None) -> Cons
     extra = genesis["header"]["extra"]
     engine = ENGINES.get(extra.get("consensus"))
     if engine is None:
-        raise ValidationError(f"unknown consensus engine {extra.get('consensus')!r}")
+        raise ValidationError(f"Unbekanntes Konsensverfahren {extra.get('consensus')!r}")
     return engine(extra["authorities"], key)
 
 
@@ -46,62 +46,62 @@ def validate_block(b: dict, prev: dict | None, consensus: Consensus, now: int | 
     """ledger: token state before this block; it is advanced in place when the block is valid."""
     """Full validation of one block against its predecessor. Raises ValidationError."""
     if not isinstance(b, dict) or set(b) != {"header", "hash", "txs"}:
-        raise ValidationError("block has missing or unexpected fields")
+        raise ValidationError("Block hat fehlende oder unerwartete Felder.")
     h, txs = b["header"], b["txs"]
     if not isinstance(h, dict) or set(h) != blk.HEADER_FIELDS:
-        raise ValidationError("header has missing or unexpected fields")
+        raise ValidationError("Block-Header hat fehlende oder unerwartete Felder.")
     if h["version"] != blk.BLOCK_VERSION:
-        raise ValidationError(f"unsupported block version {h['version']!r}")
+        raise ValidationError(f"Nicht unterstützte Block-Version {h['version']!r}")
     if not isinstance(h["extra"], dict):
-        raise ValidationError("extra must be an object")
+        raise ValidationError("extra muss ein Objekt sein.")
     if not isinstance(txs, list) or len(txs) > blk.MAX_TXS_PER_BLOCK or h["tx_count"] != len(txs):
-        raise ValidationError("tx_count does not match transactions")
+        raise ValidationError("tx_count passt nicht zu den Transaktionen.")
     try:
         size = len(canonical(b))
     except (ValueError, RecursionError) as e:  # floats, odd types, absurd nesting
-        raise ValidationError(f"block is not valid chain data ({type(e).__name__})") from None
+        raise ValidationError(f"Block enthält keine gültigen Blockchain-Daten ({type(e).__name__}).") from None
     if size > blk.MAX_BLOCK_BYTES:
-        raise ValidationError(f"block larger than {blk.MAX_BLOCK_BYTES} bytes")
+        raise ValidationError(f"Block größer als {blk.MAX_BLOCK_BYTES} Bytes.")
     if not isinstance(h["timestamp"], int) or isinstance(h["timestamp"], bool):
-        raise ValidationError("invalid timestamp")
+        raise ValidationError("Ungültiger Zeitstempel.")
     if prev is None:
         if h["height"] != 0 or h["prev_hash"] != blk.ZERO_HASH:
-            raise ValidationError("invalid genesis linkage")
+            raise ValidationError("Ungültige Verknüpfung mit dem Genesis-Block.")
     else:
         if h["height"] != prev["header"]["height"] + 1:
-            raise ValidationError(f"height {h['height']} does not follow {prev['header']['height']}")
+            raise ValidationError(f"Höhe {h['height']} folgt nicht auf {prev['header']['height']}.")
         if h["prev_hash"] != prev["hash"]:
-            raise ValidationError(f"block {h['height']}: prev_hash does not match previous block hash")
+            raise ValidationError(f"Block {h['height']}: prev_hash passt nicht zum Hash des vorherigen Blocks.")
         if h["timestamp"] < prev["header"]["timestamp"]:
-            raise ValidationError(f"block {h['height']}: timestamp earlier than previous block")
+            raise ValidationError(f"Block {h['height']}: Zeitstempel liegt vor dem des vorherigen Blocks.")
     if h["timestamp"] > (int(time.time()) if now is None else now) + MAX_FUTURE_DRIFT:
-        raise ValidationError(f"block {h['height']}: timestamp too far in the future")
+        raise ValidationError(f"Block {h['height']}: Zeitstempel liegt zu weit in der Zukunft.")
 
     ids = set()
     for t in txs:
         try:
             txm.validate(t)
         except txm.TxError as e:
-            raise ValidationError(f"block {h['height']}: invalid transaction: {e}") from None
+            raise ValidationError(f"Block {h['height']}: ungültige Transaktion: {e}") from None
         if t["id"] in ids or (seen_tx_ids is not None and t["id"] in seen_tx_ids):
-            raise ValidationError(f"block {h['height']}: duplicate transaction {t['id']}")
+            raise ValidationError(f"Block {h['height']}: doppelte Transaktion {t['id']}")
         ids.add(t["id"])
     if h["merkle_root"] != blk.merkle_root([t["id"] for t in txs]):
-        raise ValidationError(f"block {h['height']}: merkle root does not match transactions")
+        raise ValidationError(f"Block {h['height']}: Merkle-Root passt nicht zu den Transaktionen.")
     computed = blk.header_hash(h)
     if b["hash"] != computed:
-        raise ValidationError(f"block {h['height']}: stored hash does not match header (tampered)")
+        raise ValidationError(f"Block {h['height']}: gespeicherter Hash passt nicht zum Header (manipuliert).")
     try:
         consensus.verify(h, computed)
     except ConsensusError as e:
-        raise ValidationError(f"block {h['height']}: {e}") from None
+        raise ValidationError(f"Block {h['height']}: {e}") from None
     if ledger is not None:
         trial = ledger.copy()
         for t in txs:
             try:
                 trial.apply(t)
             except LedgerError as e:
-                raise ValidationError(f"block {h['height']}: {e}") from None
+                raise ValidationError(f"Block {h['height']}: {e}") from None
         ledger.__dict__.update(trial.__dict__)  # adopt the new state only if the whole block is valid
     if seen_tx_ids is not None:
         seen_tx_ids |= ids
@@ -114,7 +114,7 @@ class Blockchain:
     @classmethod
     def initialize(cls, store: SQLiteStorage, authority: SigningKey) -> "Blockchain":
         if store.height() >= 0:
-            raise ValidationError("chain already initialized")
+            raise ValidationError("Blockchain existiert bereits.")
         g = make_genesis(authority)
         validate_block(g, None, consensus_from_genesis(g))
         store.append_block(g)
@@ -124,7 +124,7 @@ class Blockchain:
     def from_genesis(cls, store: SQLiteStorage, genesis: dict) -> "Blockchain":
         """Start a replica of someone else's chain (joining a network)."""
         if store.height() >= 0:
-            raise ValidationError("chain already initialized")
+            raise ValidationError("Blockchain existiert bereits.")
         validate_block(genesis, None, consensus_from_genesis(genesis))
         store.append_block(genesis)
         return cls(store)
@@ -140,18 +140,18 @@ class Blockchain:
     def genesis(self) -> dict:
         g = self.store.get_block(0)
         if g is None:
-            raise ValidationError("chain not initialized")
+            raise ValidationError("Blockchain ist noch nicht eingerichtet.")
         return g
 
     def submit(self, t: dict) -> str:
         try:
             txm.validate(t)
         except txm.TxError as e:
-            raise ValidationError(f"invalid transaction: {e}") from None
+            raise ValidationError(f"Ungültige Transaktion: {e}") from None
         if self.store.has_tx(t["id"]):
-            raise ValidationError("transaction already known")
+            raise ValidationError("Transaktion ist bereits bekannt.")
         if t["timestamp"] < time.time() - MEMPOOL_TTL:
-            raise ValidationError("transaction expired (older than 24 hours)")
+            raise ValidationError("Transaktion abgelaufen (älter als 24 Stunden).")
         try:  # token rules against confirmed + pending state
             Ledger.from_store(self.store, include_mempool=True).apply(t)
         except LedgerError as e:
@@ -194,16 +194,16 @@ class Blockchain:
                 count += 1
                 if consensus is None:
                     if expected_genesis and b.get("hash") != expected_genesis:
-                        raise ValidationError("genesis block differs from the pinned genesis hash (chain replaced)")
+                        raise ValidationError("Genesis-Block weicht vom festgelegten Genesis-Hash ab (Blockchain ersetzt).")
                     consensus = consensus_from_genesis(b)
                 if height != b["header"]["height"] or stored_hash != b["hash"]:
-                    raise ValidationError(f"block {height}: database index does not match block data")
+                    raise ValidationError(f"Block {height}: Datenbankindex passt nicht zu den Blockdaten.")
                 validate_block(b, prev, consensus, seen_tx_ids=seen, ledger=ledger)
                 prev = b
             if count == 0:
-                errors.append("chain is empty (not initialized)")
+                errors.append("Blockchain ist leer (nicht eingerichtet).")
             if self.store.tx_count() != len(seen):
-                errors.append("transaction index does not match block contents")
+                errors.append("Transaktionsindex passt nicht zum Blockinhalt.")
         except (ValidationError, KeyError, TypeError, ValueError) as e:
             errors.append(str(e))
         return {"ok": not errors, "blocks_checked": count, "errors": errors}

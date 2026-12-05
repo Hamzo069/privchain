@@ -41,7 +41,7 @@
 ### Validierung eines Blocks (`chain.validate_block`)
 Feldsatz und Version → Höhe = Vorgänger + 1 → `prev_hash` = Hash des Vorgängers →
 Zeitstempel ≥ Vorgänger und ≤ jetzt + 120 s → jede Transaktion einzeln (ID, Signatur, Typ) →
-keine doppelte Transaktion in der Kette → Merkle Root → Block-Hash neu berechnet → Konsenssignatur.
+keine doppelte Transaktion in der Blockchain → Merkle Root → Block-Hash neu berechnet → Konsenssignatur.
 `validate_chain` macht das für jeden Block aus den **rohen gespeicherten Daten** und vergleicht zusätzlich den
 Genesis-Hash mit dem in `node.json` gepinnten Wert.
 
@@ -56,7 +56,15 @@ Genesis-Hash mit dem in `node.json` gepinnten Wert.
 | `chain.py` | Genesis, Mempool, Blockproduktion, Validierung | – |
 | `storage.py` | SQLite, Migrationen, Backup | anderer Backend mit gleichen Methoden |
 | `wallet.py` | verschlüsselter Key-Store | neue Formatversion |
-| `explorer.py`, `static/` | lokale Lese-API und Web-UI | – |
+| `ledger.py` | Kontostände und Zertifikatsstatus, berechnet durch Nachspielen aller Blöcke | Regel je Transaktionstyp |
+| `tokens.py` | Token-Operationen der Wallet, gemeinsam für App und CLI | – |
+| `certs.py` | Zertifikate ausstellen, prüfen, widerrufen | – |
+| `anchor.py` | optionale Bitcoin-Verankerung über OpenTimestamps | – |
+| `report.py` | einseitiger PDF-Nachweis ohne zusätzliche Abhängigkeiten | – |
+| `explorer.py`, `static/` | lokale Lese-API und Web-UI, Schreib-API der Desktop-App | – |
+| `extapi.py` | API für externe Apps, nur auf 127.0.0.1, geschützt durch API-Schlüssel | – |
+| `app.py` | Desktop-App: lokaler Server und eigenes Fenster (pywebview) | – |
+| `updater.py` | signierte Opt-in-Updates über GitHub Releases | – |
 | `cli.py`, `node.py` | Bedienung, Datenverzeichnis | – |
 
 ### Transaktionstypen
@@ -73,26 +81,26 @@ Genesis-Hash mit dem in `node.json` gepinnten Wert.
 `ledger.py` berechnet Kontostände durch Nachspielen aller Blöcke. Gespeichert wird kein Zustand, die Blöcke sind die
 einzige Wahrheit. `validate_block` wendet jeden Block auf eine Kopie des Zustands an, und nur gültige Blöcke ändern ihn.
 Damit prüfen Einreichen, Blockproduktion und `validate_chain` dieselben Regeln. Abkürzung: Der Zustand wird bei jedem
-Aufruf neu berechnet (O(Kettenlänge)). Ein Zwischenspeicher kommt, wenn Ketten groß werden.
+Aufruf neu berechnet (O(Anzahl der Blöcke)). Ein Zwischenspeicher kommt, wenn Blockchains groß werden.
 
 ## Speicherung
 SQLite mit `PRAGMA synchronous=FULL`. Blöcke werden als kanonisches JSON gespeichert. Die Tabelle `txs` ist nur
 ein Index (ID → Block, Position), keine zweite Wahrheit. Ein Block wird zusammen mit seinem Index und der
-Entfernung aus dem Mempool in **einer** Transaktion geschrieben. Die Kette lässt sich mit jedem SQLite-Werkzeug
+Entfernung aus dem Mempool in **einer** Transaktion geschrieben. Die Blockchain lässt sich mit jedem SQLite-Werkzeug
 einsehen und mit `privchain validate` unabhängig vom Webinterface prüfen. Das Schema ist über
 `PRAGMA user_version` versioniert (v2: Tabelle `digests` als Index für notarisierte Hashes). `find_digest` liest
 Treffer immer aus den Blockdaten nach, ein manipulierter Index kann also keinen Nachweis vortäuschen. Die Desktop-App
 migriert beim Start, ältere Schemas bleiben im Nur-Lese-Modus lesbar. Eine Datenbank aus einer neueren Softwareversion wird abgelehnt.
 
 ## Konsens (v1): Proof of Authority
-Ein Node, ein Authority-Schlüssel. Nur Blöcke mit gültiger Signatur eines in Genesis eingetragenen Schlüssels sind gültig.
-**Grenzen:** keine Byzantine Fault Tolerance, keine Ausfallsicherheit. Wer den Authority-Schlüssel und das
-Passwort hat, kann eine **neue** alternative Kette ab einem beliebigen Block signieren. Gegen das Umschreiben
+Ein Node, ein Node-Schlüssel (Authority). Nur Blöcke mit gültiger Signatur eines in Genesis eingetragenen Schlüssels sind gültig.
+**Grenzen:** keine Byzantine Fault Tolerance, keine Ausfallsicherheit. Wer den Node-Schlüssel und das
+Passwort hat, kann eine **neue** alternative Blockchain ab einem beliebigen Block signieren. Gegen das Umschreiben
 eines einzelnen Blocks schützt dann nur noch die Hash-Verkettung. Ein komplett neu signierter Ast ab Block N
 wird nur durch ein externes Backup oder (später) andere Nodes erkannt. Für ein späteres Netzwerk geeignet:
 Multi-Authority-PoA mit Rotation, danach BFT (z. B. Tendermint-artig). PoS ergibt erst mit einem Token Sinn.
 
-## Netzwerk (ab 1.8)
+## Netzwerk
 | Modul | Aufgabe |
 |---|---|
 | `p2p.py` | Protokoll (HTTP/1.1 + JSON: `/p2p/info`, `/p2p/blocks?from=N`, `POST /p2p/tx`), Server, SOCKS5-Client, `sync`, `join` |
@@ -104,7 +112,7 @@ jeder Block über `Blockchain.accept_block`, also exakt dieselbe `validate_block
 eigene ausstehende Transaktionen an den Peer senden. Netzwerk-I/O läuft ohne die Schreibsperre, nur das Anhängen hält sie.
 Es gibt keinen zentralen Server, Peers werden manuell eingetragen.
 
-Regeln beim Abgleich (ab 1.8.1):
+Regeln beim Abgleich:
 - Jeder empfangene Block muss genau die Höhe „eigene Höhe + 1“ haben, sonst `PeerError`. Ein Paket, das keinen Block
   hinzufügt, beendet den Abgleich mit `PeerError` (keine Endlosschleife).
 - Jeder Fehler beim Parsen oder Prüfen von Peer-Daten (auch `RecursionError`, Floats, falsche Typen) wird zu `PeerError`.

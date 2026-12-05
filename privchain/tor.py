@@ -45,7 +45,7 @@ class Tor:
     def start(self, timeout: float = 180) -> tuple[str, int]:
         exe = tor_binary()
         if not exe:
-            raise TorError("Tor not found")
+            raise TorError("Tor nicht gefunden.")
         hs, data = self.workdir / "hs", self.workdir / "data"
         for d in (hs, data):  # Tor refuses group/world-readable key folders
             d.mkdir(parents=True, exist_ok=True)
@@ -77,15 +77,15 @@ class Tor:
         deadline = time.time() + timeout
         while not ready.wait(0.5):
             if proc.poll() is not None or time.time() > deadline:
-                last = self.log[-1] if self.log else "no output"
+                last = self.log[-1] if self.log else "keine Ausgabe"
                 self.stop()
-                raise TorError(f"Tor could not connect: {last}")
+                raise TorError(f"Tor konnte keine Verbindung aufbauen: {last}")
         hostname = hs / "hostname"
         while not hostname.exists() and time.time() < deadline:
             time.sleep(0.2)
         if not hostname.exists():
             self.stop()
-            raise TorError("Tor did not create the onion address")
+            raise TorError("Tor hat die Onion-Adresse nicht erstellt.")
         self.onion = hostname.read_text().strip()
         return self.onion, self.socks_port
 

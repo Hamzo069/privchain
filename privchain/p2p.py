@@ -53,7 +53,7 @@ def parse_peer(addr: str) -> tuple[str, int, bool]:
     m = LOOPBACK.match(a)
     if m and 0 < int(m.group(1)) < 65536:
         return "127.0.0.1", int(m.group(1)), False
-    raise PeerError("peer must be a .onion address (or 127.0.0.1:<port> for a second node on this PC)")
+    raise PeerError("Peer muss eine .onion-Adresse sein (oder 127.0.0.1:<port> für einen zweiten Node auf diesem PC).")
 
 
 def _recv_exact(s: socket.socket, n: int) -> bytes:
@@ -61,7 +61,7 @@ def _recv_exact(s: socket.socket, n: int) -> bytes:
     while len(buf) < n:
         chunk = s.recv(n - len(buf))
         if not chunk:
-            raise PeerError("Tor closed the connection")
+            raise PeerError("Tor hat die Verbindung geschlossen.")
         buf += chunk
     return buf
 
@@ -72,12 +72,12 @@ def socks5_connect(socks_port: int, host: str, port: int, timeout: float = TIMEO
     try:
         s.sendall(b"\x05\x01\x00")
         if _recv_exact(s, 2) != b"\x05\x00":
-            raise PeerError("unexpected SOCKS handshake")
+            raise PeerError("Unerwarteter SOCKS-Handshake.")
         h = host.encode("ascii")
         s.sendall(b"\x05\x01\x00\x03" + bytes([len(h)]) + h + port.to_bytes(2, "big"))
         rep = _recv_exact(s, 4)
         if rep[1] != 0:
-            raise PeerError(f"Tor could not reach the peer (SOCKS error {rep[1]}) – is it online?")
+            raise PeerError(f"Tor erreicht den Peer nicht (SOCKS-Fehler {rep[1]}) – ist er online?")
         addr_len = {1: 4, 4: 16}.get(rep[3]) or _recv_exact(s, 1)[0]  # IPv4, IPv6 or length-prefixed name
         _recv_exact(s, addr_len + 2)  # bound address + port, unused
         return s
@@ -97,7 +97,7 @@ class Peer:
         try:
             if self.tor:
                 if not self.socks_port:
-                    raise PeerError("Tor is not running")
+                    raise PeerError("Tor läuft nicht.")
                 conn.sock = socks5_connect(self.socks_port, self.host, self.port)
             host = self.host if self.tor else f"{self.host}:{self.port}"
             conn.request(method, path, body=json.dumps(body) if body is not None else None,
@@ -105,19 +105,19 @@ class Peer:
             r = conn.getresponse()
             data = r.read(MAX_RESPONSE + 1)
         except (OSError, http.client.HTTPException) as e:
-            raise PeerError(f"peer not reachable ({type(e).__name__})") from None
+            raise PeerError(f"Peer nicht erreichbar ({type(e).__name__}).") from None
         finally:
             conn.close()
         if len(data) > MAX_RESPONSE:
-            raise PeerError("peer response too large")
+            raise PeerError("Antwort des Peers zu groß.")
         try:
             obj = json.loads(data)
         except (ValueError, RecursionError):
-            raise PeerError("peer sent invalid data") from None
+            raise PeerError("Peer hat ungültige Daten gesendet.") from None
         if r.status != 200:
-            raise PeerError(f"peer refused: {obj.get('error', r.status) if isinstance(obj, dict) else r.status}")
+            raise PeerError(f"Peer hat abgelehnt: {obj.get('error', r.status) if isinstance(obj, dict) else r.status}")
         if not isinstance(obj, dict):
-            raise PeerError("peer sent invalid data")
+            raise PeerError("Peer hat ungültige Daten gesendet.")
         return obj
 
     def info(self) -> dict:
@@ -126,7 +126,7 @@ class Peer:
     def blocks(self, start: int) -> list:
         b = self._request("GET", f"/p2p/blocks?from={int(start)}").get("blocks")
         if not isinstance(b, list):
-            raise PeerError("peer sent invalid data")
+            raise PeerError("Peer hat ungültige Daten gesendet.")
         return b
 
     def send_tx(self, t: dict) -> None:
@@ -179,7 +179,7 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0, own_onion=lambda: None) ->
                 allowed |= {onion, f"{onion}:{ONION_PORT}"}
             if (self.headers.get("Host") or "").strip().lower() in allowed:
                 return True
-            self._json(403, {"error": "forbidden host"})
+            self._json(403, {"error": "Host nicht erlaubt."})
             return False
 
         def log_message(self, *a):  # privacy: no peer logging
@@ -198,7 +198,7 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0, own_onion=lambda: None) ->
             if not self._host_ok():
                 return
             if not dd.initialized:
-                return self._json(409, {"error": "no chain yet"})
+                return self._json(409, {"error": "Noch keine Blockchain."})
             url = urlparse(self.path)
             s = SQLiteStorage(dd.db, readonly=True)
             try:
@@ -208,7 +208,7 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0, own_onion=lambda: None) ->
                     try:
                         start = max(int(parse_qs(url.query).get("from", ["0"])[0]), 0)
                     except ValueError:
-                        return self._json(400, {"error": "bad from"})
+                        return self._json(400, {"error": "Ungültiger from-Wert."})
                     blocks, size = [], 64
                     for h in range(start, min(start + MAX_BATCH, s.height() + 1)):
                         b = s.get_block(h)
@@ -217,7 +217,7 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0, own_onion=lambda: None) ->
                             break
                         blocks.append(b)
                     return self._json(200, {"blocks": blocks})
-                return self._json(404, {"error": "not found"})
+                return self._json(404, {"error": "Nicht gefunden."})
             finally:
                 s.close()
 
@@ -225,31 +225,31 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0, own_onion=lambda: None) ->
             if not self._host_ok():
                 return
             if urlparse(self.path).path != "/p2p/tx" or not dd.initialized:
-                return self._json(404, {"error": "not found"})
+                return self._json(404, {"error": "Nicht gefunden."})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
-                return self._json(415, {"error": "JSON required"})
+                return self._json(415, {"error": "JSON erforderlich."})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 length = -1
             if not 0 < length <= MAX_TX_BODY:
-                return self._json(413, {"error": "bad size"})
+                return self._json(413, {"error": "Ungültige Größe."})
             try:
                 t = json.loads(self.rfile.read(length))
             except (ValueError, RecursionError):
-                return self._json(400, {"error": "invalid JSON"})
+                return self._json(400, {"error": "Ungültiges JSON."})
             with lock:
                 s = SQLiteStorage(dd.db)
                 try:
                     if s.mempool_count() >= MAX_MEMPOOL:
-                        return self._json(503, {"error": "mempool full"})
+                        return self._json(503, {"error": "Mempool voll."})
                     if isinstance(t, dict) and isinstance(t.get("id"), str) and s.has_tx(t["id"]):
                         return self._json(200, {"status": "known"})
                     now = time.monotonic()
                     while accepted and accepted[0] < now - 60:
                         accepted.popleft()
                     if len(accepted) >= TX_RATE:
-                        return self._json(429, {"error": "too many transactions, try again later"})
+                        return self._json(429, {"error": "Zu viele Transaktionen – versuch es später noch einmal."})
                     Blockchain(s).submit(t)
                     accepted.append(now)
                     return self._json(200, {"status": "accepted"})
@@ -259,7 +259,7 @@ def make_p2p_server(dd: DataDir, lock, port: int = 0, own_onion=lambda: None) ->
                     s.close()
 
         def _deny(self):
-            self._json(405, {"error": "method not allowed"})
+            self._json(405, {"error": "Methode nicht erlaubt."})
 
         do_PUT = do_DELETE = do_PATCH = _deny
 
@@ -277,7 +277,7 @@ def sync(dd: DataDir, lock, peer: Peer) -> dict:
     Network I/O happens outside `lock`; only appending blocks holds it."""
     info = peer.info()
     if info.get("genesis") != dd.config().get("genesis_hash"):
-        raise PeerError("peer runs a different blockchain (genesis does not match)")
+        raise PeerError("Peer nutzt eine andere Blockchain (Genesis-Block passt nicht).")
     received = 0
     while True:
         with lock:
@@ -293,17 +293,17 @@ def sync(dd: DataDir, lock, peer: Peer) -> dict:
                 chain = Blockchain(s)
                 for i, b in enumerate(batch):
                     if b["header"]["height"] != ours + 1 + i:
-                        raise PeerError("peer sent blocks out of order")
+                        raise PeerError("Peer hat Blöcke in falscher Reihenfolge gesendet.")
                     if b["header"]["height"] <= s.height():
                         continue  # a concurrent sync stored it meanwhile
                     chain.accept_block(b)
                     received += 1
                 if s.height() <= ours:  # every round must make progress, so a lying peer cannot keep us looping
-                    raise PeerError("peer sent no new blocks")
+                    raise PeerError("Peer hat keine neuen Blöcke gesendet.")
             except PeerError:
                 raise
             except Exception as e:  # anything a peer's data can trigger becomes PeerError, never a crash
-                raise PeerError(f"peer sent an invalid block – rejected ({str(e)[:200] or type(e).__name__})") from None
+                raise PeerError(f"Peer hat einen ungültigen Block gesendet – abgelehnt ({str(e)[:200] or type(e).__name__}).") from None
             finally:
                 s.close()
     with lock:
@@ -323,11 +323,11 @@ def sync(dd: DataDir, lock, peer: Peer) -> dict:
 def join(dd: DataDir, peer: Peer) -> str:
     """Create a replica of the peer's chain in an empty data dir. Returns the genesis hash (to compare out of band)."""
     if dd.initialized:
-        raise ValidationError("this node already has a chain")
+        raise ValidationError("Dieser Node hat bereits eine Blockchain.")
     info = peer.info()
     first = peer.blocks(0)
     if not first or not isinstance(first[0], dict) or first[0].get("hash") != info.get("genesis"):
-        raise PeerError("peer sent an inconsistent genesis block")
+        raise PeerError("Peer hat einen widersprüchlichen Genesis-Block gesendet.")
     dd.root.mkdir(parents=True, exist_ok=True)
     s = SQLiteStorage(dd.db)
     try:
@@ -335,7 +335,7 @@ def join(dd: DataDir, peer: Peer) -> str:
     except Exception as e:  # any malformed peer data
         s.close()
         dd.db.unlink()
-        raise PeerError(f"invalid genesis block ({e})") from None
+        raise PeerError(f"Ungültiger Genesis-Block ({e}).") from None
     s.close()
     dd.update_config(genesis_hash=first[0]["hash"], peers=[peer.addr])
     return first[0]["hash"]

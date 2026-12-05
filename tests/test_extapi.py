@@ -93,7 +93,7 @@ class ExtApiTest(unittest.TestCase):
         self.create_key()
         st = self.app("/api/extkey/status")[1]
         self.assertFalse(st["running"])
-        self.assertIn("not available", st["error"])
+        self.assertIn("nicht verfügbar", st["error"])
 
     def test_auth_separation_and_routes(self):
         self.create_key()

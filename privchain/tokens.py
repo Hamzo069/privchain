@@ -35,12 +35,12 @@ def send(chain: Blockchain, wallet: Wallet, symbol: str, to: str, amount: int) -
     """Pay `amount` from own addresses, largest balances first (one transfer per source address).
     Each source address is emptied: the rest goes to a fresh change address of this wallet."""
     if not isinstance(amount, int) or isinstance(amount, bool) or amount < 1:
-        raise ValidationError("amount must be a positive whole number")
+        raise ValidationError("Menge muss eine positive ganze Zahl sein.")
     ledger = Ledger.from_store(chain.store, include_mempool=True)
     sources = sorted(((ledger.balance(symbol, k["address"]), k["address"]) for k in wallet.keys()), reverse=True)
     sources = [(bal, addr) for bal, addr in sources if bal > 0]
     if sum(bal for bal, _ in sources) < amount:
-        raise ValidationError(f"not enough {symbol}: you have {sum(b for b, _ in sources)}")
+        raise ValidationError(f"Nicht genug {symbol}: du hast {sum(b for b, _ in sources)}")
     ids, remaining = [], amount
     for bal, addr in sources:
         part = min(bal, remaining)

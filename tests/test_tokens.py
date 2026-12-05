@@ -98,7 +98,7 @@ class ChainTokenTest(ChainFixture, unittest.TestCase):
         self.assertEqual(self.mine()["PUNKT"]["confirmed"], 950)
         self.assertEqual(tokens.balances(self.store, other)[0]["confirmed"], 50)
         self.assertTrue(self.chain.validate_chain()["ok"])
-        with self.assertRaisesRegex(ValidationError, "not enough"):
+        with self.assertRaisesRegex(ValidationError, "Nicht genug"):
             tokens.send(self.chain, other, "PUNKT", to, 51)
 
     def test_history_nets_change_and_self_transfers(self):
@@ -121,7 +121,7 @@ class ChainTokenTest(ChainFixture, unittest.TestCase):
         key = self.wallet.key_for(holder["address"])
         target = txm.address(crypto.SigningKey().public_hex)
         self.chain.submit(txm.create(key, "transfer", {"token": "PUNKT", "to": target, "amount": 800}))
-        with self.assertRaisesRegex(ValidationError, "insufficient"):
+        with self.assertRaisesRegex(ValidationError, "Guthaben reicht nicht"):
             self.chain.submit(txm.create(key, "transfer", {"token": "PUNKT", "to": target, "amount": 800}))
 
     def test_signed_overdraft_block_detected(self):
@@ -135,7 +135,7 @@ class ChainTokenTest(ChainFixture, unittest.TestCase):
         self.store.append_block(_seal(header, [t], consensus_from_genesis(self.chain.genesis, self.authority)))
         rep = self.chain.validate_chain()
         self.assertFalse(rep["ok"])
-        self.assertIn("insufficient balance", rep["errors"][0])
+        self.assertIn("Guthaben reicht nicht", rep["errors"][0])
 
     def test_token_list_and_address(self):
         holder = next(k for k in self.wallet.keys() if k["label"] == "receive")["address"]

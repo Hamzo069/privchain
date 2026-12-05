@@ -54,7 +54,7 @@ class ExtApi:
             if method == "GET" and m:
                 route, body = self.notary, {"sha256": m.group(1)}
             if route is None:
-                return 404, {"error": "not found"}
+                return 404, {"error": "Nicht gefunden."}
             try:
                 return self.w._call(route, body)
             except Locked:
@@ -84,7 +84,7 @@ class ExtApi:
         b = self._wallet_body(b)
         details = b.get("details") or ""
         if not isinstance(details, str):
-            raise ValidationError("details must be text")
+            raise ValidationError("details muss Text sein.")
         wallet, s = Wallet.load(self.dd.user_wallet, b["wallet_password"]), self.w._store()
         try:  # no PDF/JSON exports here: the caller gets the document and stores it itself
             doc = certs.issue(Blockchain(s), wallet, self.dd.certs, b.get("issuer_name") or "PrivChain",
@@ -99,7 +99,7 @@ class ExtApi:
     def notarize(self, b):
         bitcoin = b.get("bitcoin", False)
         if not isinstance(bitcoin, bool):
-            raise ValidationError("bitcoin must be true or false")
+            raise ValidationError("bitcoin muss true oder false sein.")
         out = self.w.notarize(self._wallet_body(b))
         if bitcoin:
             try:  # the notarization stands even if the calendars are unreachable
@@ -154,30 +154,30 @@ def make_ext_handler(api: ExtApi, port: int):
 
         def do_GET(self):
             if self.headers.get("Host") not in allowed_hosts:
-                return self._json(403, {"error": "forbidden host"})
+                return self._json(403, {"error": "Host nicht erlaubt."})
             self._run("GET", {})
 
         def do_POST(self):
             if self.headers.get("Host") not in allowed_hosts:
-                return self._json(403, {"error": "forbidden host"})
+                return self._json(403, {"error": "Host nicht erlaubt."})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
-                return self._json(415, {"error": "JSON required"})
+                return self._json(415, {"error": "JSON erforderlich."})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 length = -1
             if not 0 <= length <= MAX_BODY:
-                return self._json(413, {"error": "body too large"})
+                return self._json(413, {"error": "Anfrage zu groß."})
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError
             except ValueError:
-                return self._json(400, {"error": "invalid JSON"})
+                return self._json(400, {"error": "Ungültiges JSON."})
             self._run("POST", body)
 
         def _deny(self):
-            self._json(405, {"error": "method not allowed"})
+            self._json(405, {"error": "Methode nicht erlaubt."})
 
         do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _deny
 

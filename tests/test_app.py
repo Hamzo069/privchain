@@ -331,7 +331,7 @@ class UpdaterTest(unittest.TestCase):
             self.assertEqual(path.read_bytes(), self.data)
             self.assertFalse(updater.check("9.0.0")["available"])
             files["https://x/a.exe"] = b"malware"
-            with self.assertRaisesRegex(updater.UpdateError, "SIGNATURE"):
+            with self.assertRaisesRegex(updater.UpdateError, "Signatur ungültig"):
                 updater.download_verified(info, "1.1.0")
 
     def test_unconfigured_build_never_connects(self):

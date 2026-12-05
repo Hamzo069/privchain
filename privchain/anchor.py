@@ -59,7 +59,7 @@ def _load(data: bytes) -> DetachedTimestampFile:
     try:
         return DetachedTimestampFile.deserialize(BytesDeserializationContext(data))
     except Exception as e:  # library raises several types for malformed input
-        raise AnchorError(f"invalid .ots proof: {e}") from None
+        raise AnchorError(f"Ungültiger .ots-Nachweis: {e}") from None
 
 
 def stamp(file_sha256: str, calendars=CALENDARS, calendar=None) -> tuple[bytes, list[str]]:
@@ -75,7 +75,7 @@ def stamp(file_sha256: str, calendars=CALENDARS, calendar=None) -> tuple[bytes, 
         except Exception as e:
             errors.append(f"{url}: {type(e).__name__}")
     if not ok:
-        raise AnchorError("no calendar reachable (" + "; ".join(errors) + ")")
+        raise AnchorError("Kein Kalender erreichbar (" + "; ".join(errors) + ")")
     return _serialize(f), ok
 
 
@@ -116,7 +116,7 @@ def info(data: bytes) -> dict:
 
 def _https_get(url: str) -> str:
     if not url.startswith("https://"):
-        raise AnchorError("refusing non-HTTPS URL")
+        raise AnchorError("URL ohne HTTPS abgelehnt.")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl.create_default_context()) as r:
         return r.read(4096).decode("ascii", "replace").strip()
@@ -129,14 +129,14 @@ def _sha256d(b: bytes) -> bytes:
 def check_header(header: bytes, block_hash: str) -> None:
     """Raises AnchorError unless `header` is an 80-byte Bitcoin header with this hash and real proof-of-work."""
     if len(header) != 80:
-        raise AnchorError("block header has wrong length")
+        raise AnchorError("Block-Header hat die falsche Länge.")
     h = _sha256d(header)
     if h[::-1].hex() != block_hash:
-        raise AnchorError("block header does not match its hash")
+        raise AnchorError("Block-Header passt nicht zu seinem Hash.")
     bits = int.from_bytes(header[72:76], "little")
     target = (bits & 0xFFFFFF) << (8 * ((bits >> 24) - 3))
     if not 0 < target <= MAX_TARGET or int.from_bytes(h, "little") > target:
-        raise AnchorError("block header lacks valid proof-of-work")
+        raise AnchorError("Block-Header ohne gültigen Proof-of-Work.")
 
 
 def block_header(height: int, explorers=EXPLORERS, get=None) -> tuple[bytes, list[str]]:
@@ -152,7 +152,7 @@ def block_header(height: int, explorers=EXPLORERS, get=None) -> tuple[bytes, lis
         check_header(header, block_hash)
         headers.append(header)
     if len(set(headers)) != 1:
-        raise AnchorError("the explorers disagree about this Bitcoin block")
+        raise AnchorError("Die Explorer melden unterschiedliche Daten zu diesem Bitcoin-Block.")
     return headers[0], [b.split("/")[2] for b in explorers]
 
 
@@ -162,10 +162,10 @@ def verify_bitcoin(data: bytes, get=None) -> dict:
         if isinstance(att, BitcoinBlockHeaderAttestation):
             header, sources = block_header(att.height, get=get)
             if header[36:68] != msg:  # Merkle root, internal byte order
-                raise AnchorError(f"proof does NOT match Bitcoin block {att.height}")
+                raise AnchorError(f"Nachweis passt NICHT zu Bitcoin-Block {att.height}.")
             return {"verified": True, "height": att.height, "time": int.from_bytes(header[68:72], "little"),
                     "sources": sources}
-    raise AnchorError("proof has no Bitcoin attestation yet")
+    raise AnchorError("Nachweis hat noch keine Bitcoin-Bestätigung.")
 
 
 class AnchorStore:
@@ -176,7 +176,7 @@ class AnchorStore:
 
     def path(self, file_sha256: str) -> Path:
         if len(file_sha256) != 64 or any(c not in "0123456789abcdef" for c in file_sha256):
-            raise AnchorError("invalid sha256")
+            raise AnchorError("sha256 ungültig.")
         return self.root / f"{file_sha256}.ots"
 
     def get(self, file_sha256: str) -> bytes | None:
@@ -185,7 +185,7 @@ class AnchorStore:
 
     def put(self, file_sha256: str, data: bytes) -> None:
         if info(data)["file_sha256"] != file_sha256:
-            raise AnchorError("proof does not belong to this file")
+            raise AnchorError("Nachweis gehört nicht zu dieser Datei.")
         self.root.mkdir(parents=True, exist_ok=True)
         tmp = self.path(file_sha256).with_suffix(".tmp")
         tmp.write_bytes(data)

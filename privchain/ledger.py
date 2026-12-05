@@ -98,18 +98,18 @@ class Ledger:
         p = t["payload"]
         if t["type"] == "token_create":
             if p["symbol"] in self.tokens:
-                raise LedgerError(f"token {p['symbol']} already exists")
+                raise LedgerError(f"Token {p['symbol']} existiert bereits.")
             self.tokens[p["symbol"]] = {"name": p["name"].strip(), "supply": p["supply"], "created_tx": t["id"]}
             self.balances[(p["symbol"], p["to"])] += p["supply"]
         elif t["type"] == "transfer":
             sym, sender = p["token"], txm.address(t["sender"])
             if sym not in self.tokens:
-                raise LedgerError(f"unknown token {sym}")
+                raise LedgerError(f"Unbekannter Token {sym}")
             have = self.balances[(sym, sender)]
             if p["amount"] > have:
-                raise LedgerError(f"insufficient balance: {sender} has {have} {sym}, wants to send {p['amount']}")
+                raise LedgerError(f"Guthaben reicht nicht: {sender} hat {have} {sym}, will {p['amount']} senden.")
             if p.get("change") == sender:
-                raise LedgerError("change must go to a different address")
+                raise LedgerError("Wechselgeld muss an eine andere Adresse gehen.")
             self.balances[(sym, sender)] -= p["amount"]
             self.balances[(sym, p["to"])] += p["amount"]
             if "change" in p:
@@ -117,18 +117,18 @@ class Ledger:
                 self.balances[(sym, p["change"])] += rest
         elif t["type"] == "cert_issue":
             if p["digest"] in self.certs:
-                raise LedgerError("this certificate was already issued")
+                raise LedgerError("Dieses Zertifikat wurde bereits ausgestellt.")
             self.certs[p["digest"]] = {"tx": t["id"], "issuer": txm.address(t["sender"]), "revoked_by": None}
             self.cert_ids[t["id"]] = p["digest"]
         elif t["type"] == "cert_revoke":
             digest = self.cert_ids.get(p["cert"])
             if digest is None:
-                raise LedgerError("unknown certificate")
+                raise LedgerError("Unbekanntes Zertifikat.")
             cert = self.certs[digest]
             if cert["issuer"] != txm.address(t["sender"]):
-                raise LedgerError("only the issuer can revoke a certificate")
+                raise LedgerError("Nur der Aussteller kann ein Zertifikat widerrufen.")
             if cert["revoked_by"]:
-                raise LedgerError("certificate already revoked")
+                raise LedgerError("Zertifikat ist bereits widerrufen.")
             self.certs[digest] = {**cert, "revoked_by": t["id"]}  # new dict: copies stay independent
 
     def balance(self, symbol: str, address: str) -> int:

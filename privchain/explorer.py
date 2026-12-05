@@ -76,7 +76,7 @@ def anchor_info(dd: DataDir, file_sha256: str) -> dict | None:
     try:
         return {**anchor.info(data), "verification": anchor.AnchorStore(dd.ots).get_verification(file_sha256)}
     except anchor.AnchorError:
-        return {"file_sha256": file_sha256, "error": "proof file damaged"}
+        return {"file_sha256": file_sha256, "error": "Nachweisdatei beschädigt."}
 
 
 class Api:
@@ -98,7 +98,7 @@ class Api:
         if not self.dd.initialized:
             if path == "/api/status":
                 return 200, {"initialized": False, "version": __version__}
-            return 409, {"error": "chain not initialized"}
+            return 409, {"error": "Blockchain ist noch nicht eingerichtet."}
         s = self._store()
         try:
             chain = Blockchain(s)
@@ -130,7 +130,7 @@ class Api:
                 key = m.group(1)
                 b = s.get_block_by_hash(key) if HEX64.match(key) else s.get_block(int(key))
                 if b is None:
-                    return 404, {"error": "block not found"}
+                    return 404, {"error": "Block nicht gefunden."}
                 b = dict(b)
                 b["txs"] = [{"id": t["id"], "type": t["type"], "timestamp": t["timestamp"]} for t in b["txs"]]
                 return 200, b
@@ -149,8 +149,8 @@ class Api:
             m = re.fullmatch(r"/api/tx/([0-9a-f]{64})", path)
             if m:
                 found = s.get_tx(m.group(1))
-                return (404, {"error": "transaction not found"}) if found is None else (200, tx_view(*found))
-            return 404, {"error": "not found"}
+                return (404, {"error": "Transaktion nicht gefunden."}) if found is None else (200, tx_view(*found))
+            return 404, {"error": "Nicht gefunden."}
         finally:
             s.close()
 
@@ -199,7 +199,7 @@ class WriteApi:
                   "/api/dev/enable": self.dev_enable, "/api/dev/lock": self.dev_lock,
                   "/api/dev/status": self.dev_status, "/api/extkey/status": self.extkey_status,
                   "/api/extkey/create": self.extkey_create, "/api/extkey/delete": self.extkey_delete}.get(path)
-            return self._call(fn, body) if fn else (404, {"error": "not found"})
+            return self._call(fn, body) if fn else (404, {"error": "Nicht gefunden."})
 
     @staticmethod
     def _call(fn, body):
@@ -212,7 +212,7 @@ class WriteApi:
 
     def _store(self):
         if not self.dd.initialized:
-            raise ValidationError("chain not initialized")
+            raise ValidationError("Blockchain ist noch nicht eingerichtet.")
         return SQLiteStorage(self.dd.db)
 
     # -- dev mode ---------------------------------------------------------------
@@ -228,7 +228,7 @@ class WriteApi:
         """Verify every given password against its key file first; store only if all are right."""
         given = {k: _str(b, k) for k in self._dev if b.get(k)}
         if not given:
-            raise ValidationError("wallet_password or node_password required")
+            raise ValidationError("wallet_password oder node_password erforderlich.")
         for k, pw in given.items():
             Wallet.load(self.dd.user_wallet if k == "wallet_password" else self.dd.node_key, pw)
         self._dev.update(given)
@@ -242,7 +242,7 @@ class WriteApi:
         """Change a password: {"which": "wallet"|"node", "<which>_password": current, "new_password"}."""
         which = b.get("which")
         if which not in ("wallet", "node"):
-            raise ValidationError("which must be 'wallet' or 'node'")
+            raise ValidationError("which muss 'wallet' oder 'node' sein.")
         name = f"{which}_password"
         w = Wallet.load(self.dd.user_wallet if which == "wallet" else self.dd.node_key, self._pw(b, name))
         new = _str(b, "new_password")
@@ -279,7 +279,7 @@ class WriteApi:
             try:
                 self._ext_srv = make_ext_server(self, cfg.get("ext_port", 8766))
             except OSError as e:
-                self._ext_error = f"port {cfg.get('ext_port', 8766)} not available: {e.strerror or e}"
+                self._ext_error = f"Port {cfg.get('ext_port', 8766)} nicht verfügbar: {e.strerror or e}"
                 return
             self._ext_error = None
             threading.Thread(target=self._ext_srv.serve_forever, daemon=True).start()
@@ -327,7 +327,7 @@ class WriteApi:
         payload = {"text": text}
         if b.get("passphrase"):
             if len(b["passphrase"]) < 8:
-                raise WalletError("passphrase must have at least 8 characters")
+                raise WalletError("Die Passphrase braucht mindestens 8 Zeichen.")
             payload = txm.seal_text(_str(b, "passphrase"), text)
         txm._validate_data(payload)  # fail before touching the wallet
         wallet = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
@@ -444,7 +444,7 @@ class WriteApi:
     # -- network (called without self.lock) ------------------------------------------------
     def _net(self):
         if self.network is None:
-            raise ValidationError("networking is only available in the desktop app")
+            raise ValidationError("Das Netzwerk gibt es nur in der Desktop-App.")
         return self.network
 
     def net_status(self, b):
@@ -453,7 +453,7 @@ class WriteApi:
     def net_enable(self, b):
         on = b.get("enabled")
         if not isinstance(on, bool):
-            raise ValidationError("enabled must be true or false")
+            raise ValidationError("enabled muss true oder false sein.")
         self.dd.update_config(network_enabled=on)
         self._net().start() if on else self._net().stop()
         return self.net_status(b)
@@ -464,10 +464,10 @@ class WriteApi:
             host, port, _ = p2p.parse_peer(b["add"])
             addr = host if host.endswith(".onion") else f"{host}:{port}"
             if addr in (net.onion, net.status()["local_address"]):
-                raise ValidationError("that is this node's own address")
+                raise ValidationError("Das ist die eigene Adresse dieses Nodes.")
             if addr not in peers:
                 if len(peers) >= 20:
-                    raise ValidationError("at most 20 peers")
+                    raise ValidationError("Höchstens 20 Peers.")
                 peers.append(addr)
         if b.get("remove"):
             peers = [p for p in peers if p != b["remove"]]
@@ -483,9 +483,9 @@ class WriteApi:
         """Join an existing chain: replicate it from a peer and create a fresh wallet."""
         net, pw = self._net(), _str(b, "wallet_password")
         if len(pw) < 8:
-            raise WalletError("password must have at least 8 characters")
+            raise WalletError("Das Passwort braucht mindestens 8 Zeichen.")
         if self.dd.initialized:
-            raise ValidationError("this node already has a chain")
+            raise ValidationError("Dieser Node hat bereits eine Blockchain.")
         self.dd.update_config(network_enabled=True)
         net.start()
         net.wait_ready()
@@ -504,7 +504,7 @@ class WriteApi:
     def join_cancel(self, b):
         """Genesis did not match: set the just-joined chain aside (renamed, never deleted)."""
         if self.dd.node_key.exists():
-            raise ValidationError("this node created its own chain – nothing to cancel")
+            raise ValidationError("Dieser Node hat seine eigene Blockchain erstellt – es gibt nichts abzubrechen.")
         self._net().stop()
         stamp = time.strftime("%Y%m%d-%H%M%S")
         with self.lock:
@@ -563,7 +563,7 @@ class WriteApi:
                 user.words_to_branch()
             words = user.words or nw.words
         if not words:
-            raise WalletError("no recovery words set up yet")
+            raise WalletError("Noch keine Wiederherstellungswörter eingerichtet.")
         return {"words": words}
 
     def words_setup(self, b):
@@ -592,8 +592,8 @@ class WriteApi:
 
     def block(self, b):
         if not self.dd.node_key.exists():
-            raise ValidationError("only the creator of this blockchain produces blocks – your transactions are "
-                                  "sent to the network and included there")
+            raise ValidationError("Nur der Ersteller dieser Blockchain erzeugt Blöcke – deine Transaktionen gehen ins Netzwerk "
+                                  "und werden dort aufgenommen.")
         authority = Wallet.load(self.dd.node_key, self._pw(b, "node_password")).first_key()
         s = self._store()
         try:
@@ -609,7 +609,7 @@ class WriteApi:
         finally:
             s.close()
         if not found or "sealed" not in found[0]["payload"]:
-            raise ValidationError("no encrypted transaction with this id")
+            raise ValidationError("Keine verschlüsselte Transaktion mit dieser ID.")
         return {"text": txm.open_text(_str(b, "passphrase"), found[0]["payload"])}
 
     def backup(self, b):
@@ -635,30 +635,30 @@ class WriteApi:
 
     def backup_now(self, b):
         if not self.dd.config().get("auto_backup_dir"):
-            raise ValidationError("no backup folder set")
+            raise ValidationError("Kein Backup-Ordner festgelegt.")
         path = self._auto_backup(force=True)  # handle() already holds the lock
         if path is None:
-            raise ValidationError(self.dd.config().get("last_auto_backup_error") or "backup failed")
+            raise ValidationError(self.dd.config().get("last_auto_backup_error") or "Backup fehlgeschlagen.")
         return {"path": path}
 
     def settings(self, b):
         if "auto_backup_dir" in b:
             d = b["auto_backup_dir"]
             if not isinstance(d, str):
-                raise ValidationError("auto_backup_dir must be text")
+                raise ValidationError("auto_backup_dir muss Text sein.")
             d = d.strip()
             if d and (not Path(d).is_absolute() or not Path(d).is_dir()):
-                raise ValidationError(f"folder does not exist: {d}")
+                raise ValidationError(f"Ordner existiert nicht: {d}")
             if d and Path(d).resolve() in (self.dd.root.resolve(), *self.dd.root.resolve().parents):
-                raise ValidationError("the backup folder must not contain the data folder")
+                raise ValidationError("Der Backup-Ordner darf den Datenordner nicht enthalten.")
             self.dd.update_config(auto_backup_dir=d or None, last_auto_backup_error=None)
         if "update_check" in b:
             if not isinstance(b["update_check"], bool):
-                raise ValidationError("update_check must be true or false")
+                raise ValidationError("update_check muss true oder false sein.")
             self.dd.update_config(update_check=b["update_check"])
         if "auto_blocks" in b:
             if not isinstance(b["auto_blocks"], bool):
-                raise ValidationError("auto_blocks must be true or false")
+                raise ValidationError("auto_blocks muss true oder false sein.")
             self.dd.update_config(auto_blocks=b["auto_blocks"])
         return {"version": __version__, "update_check": self.dd.config().get("update_check"),
                 "recovery_words": bool(self.dd.config().get("recovery_words")),
@@ -690,7 +690,7 @@ def _safe_name(name: str, fallback: str) -> str:
 def _str(body, name) -> str:
     v = body.get(name)
     if not isinstance(v, str) or not v:
-        raise ValidationError(f"missing field {name!r}")
+        raise ValidationError(f"Feld {name!r} fehlt.")
     return v
 
 
@@ -725,7 +725,7 @@ def make_handler(api: Api, port: int, write: WriteApi | None = None, token: str 
 
         def do_GET(self):
             if self.headers.get("Host") not in allowed_hosts:
-                return self._json(403, {"error": "forbidden host"})
+                return self._json(403, {"error": "Host nicht erlaubt."})
             url = urlparse(self.path)
             if url.path in STATIC:
                 name, ctype = STATIC[url.path]
@@ -736,29 +736,29 @@ def make_handler(api: Api, port: int, write: WriteApi | None = None, token: str 
                 except Exception as e:  # never leak a traceback to the client
                     status, obj = 500, {"error": type(e).__name__}
                 return self._json(status, obj)
-            return self._json(404, {"error": "not found"})
+            return self._json(404, {"error": "Nicht gefunden."})
 
         def do_POST(self):
             if self.headers.get("Host") not in allowed_hosts:
-                return self._json(403, {"error": "forbidden host"})
+                return self._json(403, {"error": "Host nicht erlaubt."})
             if write is None or not token:
-                return self._json(405, {"error": "read-only explorer"})
+                return self._json(405, {"error": "Explorer ist schreibgeschützt."})
             if not hmac.compare_digest(self.headers.get("X-PrivChain-Token", ""), token):
-                return self._json(403, {"error": "invalid session token"})
+                return self._json(403, {"error": "Ungültiges Sitzungs-Token."})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
-                return self._json(415, {"error": "JSON required"})
+                return self._json(415, {"error": "JSON erforderlich."})
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 length = -1
             if not 0 <= length <= MAX_BODY:
-                return self._json(413, {"error": "body too large"})
+                return self._json(413, {"error": "Anfrage zu groß."})
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError
             except ValueError:
-                return self._json(400, {"error": "invalid JSON"})
+                return self._json(400, {"error": "Ungültiges JSON."})
             try:
                 status, obj = write.handle(urlparse(self.path).path, body)
             except Exception as e:  # never leak a traceback
@@ -766,7 +766,7 @@ def make_handler(api: Api, port: int, write: WriteApi | None = None, token: str 
             self._json(status, obj)
 
         def _deny(self):
-            self._json(405, {"error": "method not allowed"})
+            self._json(405, {"error": "Methode nicht erlaubt."})
 
         do_PUT = do_DELETE = do_PATCH = _deny
 
@@ -781,9 +781,9 @@ class LocalServer(ThreadingHTTPServer):
 def make_server(data_dir: DataDir, host: str = "127.0.0.1", port: int = 8765,
                 write: WriteApi | None = None, token: str | None = None) -> ThreadingHTTPServer:
     if host not in LOOPBACK:
-        raise ValueError("the explorer only binds to loopback addresses")
+        raise ValueError("Der Explorer bindet nur an Loopback-Adressen.")
     if write is not None and (not token or len(token) < 32):
-        raise ValueError("write access needs a strong session token")
+        raise ValueError("Schreibzugriff braucht ein starkes Sitzungs-Token.")
     srv = LocalServer((host, port), None)
     srv.RequestHandlerClass = make_handler(Api(data_dir, write.network if write else None),
                                            srv.server_address[1], write, token)

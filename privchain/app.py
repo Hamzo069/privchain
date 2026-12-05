@@ -43,7 +43,7 @@ def open_folder(path: Path) -> None:
 def run_installer_and_exit(path: Path, before_exit=lambda: None) -> None:
     """Start the verified installer detached, then quit so it can replace our files."""
     if sys.platform != "win32":
-        raise OSError("automatic installation is only supported on Windows")
+        raise OSError("Automatische Installation gibt es nur unter Windows.")
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RESTARTAPPLICATIONS"],
                      creationflags=flags, close_fds=True)
@@ -92,7 +92,7 @@ def main() -> int:
     try:
         import webview  # pywebview
     except ImportError:
-        print(f"pywebview not installed – opening the browser instead.\n{url}")
+        print(f"pywebview fehlt – die App öffnet sich im Browser.\n{url}")
         webbrowser.open(url)
         try:
             threading.Event().wait()

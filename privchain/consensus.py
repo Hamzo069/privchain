@@ -40,26 +40,26 @@ class ProofOfAuthority(Consensus):
         self.authorities = set(authorities)
         self.key = key
         if key is not None and key.public_hex not in self.authorities:
-            raise ConsensusError("this key is not an authority of this chain")
+            raise ConsensusError("Dieser Schlüssel darf in dieser Blockchain keine Blöcke signieren.")
 
     def describe(self) -> dict:
         if self.key is None:
-            raise ConsensusError("no authority key loaded")
+            raise ConsensusError("Kein Schlüssel zum Signieren von Blöcken geladen.")
         return {"type": self.name, "authority": self.key.public_hex}
 
     def sign(self, block_hash: str) -> str:
         if self.key is None:
-            raise ConsensusError("no authority key loaded")
+            raise ConsensusError("Kein Schlüssel zum Signieren von Blöcken geladen.")
         return self.key.sign(bytes.fromhex(block_hash))
 
     def verify(self, header: dict, block_hash: str) -> None:
         c = header.get("consensus")
         if not isinstance(c, dict) or set(c) != {"type", "authority", "signature"} or c["type"] != self.name:
-            raise ConsensusError("malformed consensus data")
+            raise ConsensusError("Fehlerhafte Konsensdaten.")
         if c["authority"] not in self.authorities:
-            raise ConsensusError("block signed by a non-authority key")
+            raise ConsensusError("Block wurde mit einem nicht berechtigten Schlüssel signiert.")
         if not crypto.verify(c["authority"], c["signature"], bytes.fromhex(block_hash)):
-            raise ConsensusError("invalid authority signature")
+            raise ConsensusError("Ungültige Signatur des Block-Erstellers.")
 
 
 ENGINES = {ProofOfAuthority.name: ProofOfAuthority}

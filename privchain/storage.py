@@ -39,7 +39,7 @@ class SQLiteStorage:
         self.path = Path(path)
         if readonly:
             if not self.path.exists():
-                raise StorageError(f"database not found: {self.path}")
+                raise StorageError(f"Datenbank nicht gefunden: {self.path}")
             self.db = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True)
         else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -51,7 +51,7 @@ class SQLiteStorage:
             self.migrate()
         elif self.schema_version() > SCHEMA_VERSION:
             # older schemas stay readable (e.g. validating an old backup); writers migrate them
-            raise StorageError("database was written by a newer PrivChain version")
+            raise StorageError("Die Datenbank stammt von einer neueren PrivChain-Version.")
 
     # -- schema --------------------------------------------------------------
     def schema_version(self) -> int:
@@ -60,7 +60,7 @@ class SQLiteStorage:
     def migrate(self) -> None:
         current = self.schema_version()
         if current > SCHEMA_VERSION:
-            raise StorageError(f"database schema {current} is newer than this software ({SCHEMA_VERSION})")
+            raise StorageError(f"Datenbankschema {current} ist neuer als diese Software ({SCHEMA_VERSION}).")
         for v in range(current, SCHEMA_VERSION):
             self.db.executescript(f"BEGIN; {MIGRATIONS[v]} PRAGMA user_version={v + 1}; COMMIT;")
 
@@ -154,7 +154,7 @@ class SQLiteStorage:
         """Consistent online copy via SQLite's backup API. Refuses to overwrite."""
         dest = Path(dest)
         if dest.exists():
-            raise StorageError(f"backup target already exists: {dest}")
+            raise StorageError(f"Backup-Ziel existiert bereits: {dest}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         out = sqlite3.connect(dest)
         try:

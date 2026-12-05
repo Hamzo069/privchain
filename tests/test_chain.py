@@ -44,7 +44,7 @@ class TransactionTest(unittest.TestCase):
                 txm.validate(bad)
         bad = dict(t, payload={"text": "evil"})
         bad["id"] = txm.tx_id(bad)  # attacker recomputes id – signature still fails
-        with self.assertRaisesRegex(txm.TxError, "signature"):
+        with self.assertRaisesRegex(txm.TxError, "Signatur"):
             txm.validate(bad)
 
     def test_rejects_bad_input(self):
@@ -163,7 +163,7 @@ class ChainTest(ChainFixture, unittest.TestCase):
         rep = Blockchain(other).validate_chain(pinned)
         other.close()
         self.assertFalse(rep["ok"])
-        self.assertIn("pinned", rep["errors"][0])
+        self.assertIn("festgelegten Genesis-Hash", rep["errors"][0])
 
     def test_future_block_rejected(self):
         g = make_genesis(self.authority, timestamp=10**12)

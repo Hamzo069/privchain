@@ -3,6 +3,29 @@
 Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur, wenn du es erlaubt hast
 (siehe [README](README.md#automatische-updates)).
 
+## 1.11.0 – Neues Design und überarbeitete Texte
+
+**Design**
+- Die Oberfläche ist neu gestaltet: ruhige graue Flächen, Petrol als einzige Akzentfarbe, einheitliche Abstände und
+  Schriftstärken, Hashes und Zahlen in Festbreitenschrift. Farbig ist nur noch die Blockkette auf der Übersicht.
+- Funktionen, Seiten und Bedienung bleiben gleich.
+
+**Texte**
+- Alle Texte in App und Doku überarbeitet: kürzer, direkter, einheitliche Begriffe (Blockchain, Transaktion,
+  API-Schlüssel, Wiederherstellungswörter, ausstehend, Backup).
+- Fehlermeldungen aus dem Programm erscheinen jetzt auf Deutsch, auch in der Konsole. Die Fehlercodes der externen
+  Schnittstelle (`locked`, `unauthorized`) bleiben gleich.
+
+**Sicherheitshinweise präzisiert**
+- Externe Apps mit API-Schlüssel können eine Bitcoin-Verankerung auslösen. Dann sehen die OpenTimestamps-Server deine
+  IP-Adresse. Das steht jetzt in App und Doku.
+- Die Update-Suche erklärt, dass GitHub deine IP-Adresse und die Kennung von PrivChain sieht und dass die Suche per
+  Knopfdruck auch ohne automatische Prüfung möglich ist.
+- Der Entwicklermodus-Dialog nennt zusätzlich: externe Apps können dann ohne Passwort schreiben, Schadsoftware auf dem PC
+  könnte die Passwörter aus dem Arbeitsspeicher lesen, und es gibt kein Zeitlimit.
+- „Netzwerk aus“ bedeutet: keine Verbindung zu anderen Nodes. Update-Suche und Bitcoin-Verankerung verbinden sich davon
+  unabhängig direkt.
+
 ## 1.10.0 – Externe Apps und automatische Blöcke
 
 **Externe Apps (z. B. CIVITAS)**

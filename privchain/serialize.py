@@ -11,7 +11,7 @@ def _check(obj):
     if isinstance(obj, bool) or obj is None or isinstance(obj, (int, str)):
         return
     if isinstance(obj, float):
-        raise SerializationError("floats are not allowed in chain data")
+        raise SerializationError("Kommazahlen sind in Blockchain-Daten nicht erlaubt.")
     if isinstance(obj, list):
         for v in obj:
             _check(v)
@@ -19,10 +19,10 @@ def _check(obj):
     if isinstance(obj, dict):
         for k, v in obj.items():
             if not isinstance(k, str):
-                raise SerializationError("object keys must be strings")
+                raise SerializationError("Objekt-Schlüssel müssen Text sein.")
             _check(v)
         return
-    raise SerializationError(f"unsupported type {type(obj).__name__}")
+    raise SerializationError(f"Nicht unterstützter Typ {type(obj).__name__}")
 
 
 def canonical(obj) -> bytes:
@@ -33,7 +33,7 @@ def canonical(obj) -> bytes:
 
 
 def _no_float(_):
-    raise SerializationError("float in chain data")
+    raise SerializationError("Kommazahl in Blockchain-Daten.")
 
 
 def loads(raw: str):

@@ -36,7 +36,7 @@ def new_words() -> str:
 def check_words(words: str) -> str:
     words = " ".join(words.lower().split())
     if not Mnemonic("english").check(words):
-        raise WalletError("recovery words are invalid (typo, wrong order or missing word?)")
+        raise WalletError("Wiederherstellungswörter ungültig (Tippfehler, falsche Reihenfolge oder fehlt ein Wort?)")
     return words
 
 
@@ -71,9 +71,9 @@ class Wallet:
                branch: dict | None = None) -> "Wallet":
         path = Path(path)
         if path.exists():
-            raise WalletError(f"wallet already exists: {path}")
+            raise WalletError(f"Wallet existiert bereits: {path}")
         if len(password) < 8:
-            raise WalletError("password must have at least 8 characters")
+            raise WalletError("Das Passwort braucht mindestens 8 Zeichen.")
         w = cls(path, password, [], kdf, words, branch=branch)
         w.save()
         return w
@@ -84,9 +84,9 @@ class Wallet:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            raise WalletError(f"wallet not found: {path}") from None
+            raise WalletError(f"Wallet nicht gefunden: {path}") from None
         if data.get("format") != FORMAT or data.get("version") != VERSION:
-            raise WalletError("not a supported wallet file")
+            raise WalletError("Keine unterstützte Wallet-Datei.")
         try:
             inner = json.loads(crypto.open_sealed(password, data["box"], AAD))
         except crypto.CryptoError as e:
@@ -149,7 +149,7 @@ class Wallet:
     def set_words(self, words: str) -> None:
         """Attach recovery words to a wallet that has none. Only keys created afterwards are recoverable."""
         if self._words or self._branch:
-            raise WalletError("this wallet already has recovery words")
+            raise WalletError("Diese Wallet hat bereits Wiederherstellungswörter.")
         self._words, self._next = check_words(words), 0
         self.save()
 
@@ -166,16 +166,16 @@ class Wallet:
         for e in self._entries:
             if addr_or_pub in (e["pub"], address(e["pub"])):
                 return crypto.SigningKey(bytes.fromhex(e["priv"]))
-        raise WalletError("key not in this wallet")
+        raise WalletError("Schlüssel ist nicht in dieser Wallet.")
 
     def first_key(self) -> crypto.SigningKey:
         if not self._entries:
-            raise WalletError("wallet is empty")
+            raise WalletError("Wallet ist leer.")
         return crypto.SigningKey(bytes.fromhex(self._entries[0]["priv"]))
 
     def change_password(self, new_password: str) -> None:
         """Re-encrypts with a fresh salt and nonce."""
         if len(new_password) < 8:
-            raise WalletError("password must have at least 8 characters")
+            raise WalletError("Das Passwort braucht mindestens 8 Zeichen.")
         self._password = new_password
         self.save()

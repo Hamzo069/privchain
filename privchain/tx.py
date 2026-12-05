@@ -59,11 +59,11 @@ def _is_hex(v, length: int) -> bool:
 def _validate_data(payload):
     """Free data: either {"text": str} or {"sealed": <Argon2id+AES-GCM box>}."""
     if not isinstance(payload, dict):
-        raise TxError("payload must be an object")
+        raise TxError("payload muss ein Objekt sein.")
     if set(payload) == {"text"}:
         t = payload["text"]
         if not isinstance(t, str) or not 0 < len(t) <= MAX_TEXT:
-            raise TxError(f"text must be 1..{MAX_TEXT} characters")
+            raise TxError(f"Text muss 1 bis {MAX_TEXT} Zeichen lang sein.")
         return
     if set(payload) == {"sealed"}:
         box = payload["sealed"]
@@ -71,25 +71,25 @@ def _validate_data(payload):
             kdf, c = box["kdf"], box["cipher"]
             if set(box) != {"kdf", "cipher"} or set(kdf) != {"alg", "salt", "t", "m", "p"} \
                     or set(c) != {"alg", "nonce", "ct"}:
-                raise TxError("unexpected fields in sealed payload")
+                raise TxError("Unerwartete Felder im verschlüsselten Inhalt.")
             crypto.check_kdf_params(kdf)
         except (TypeError, KeyError, crypto.CryptoError) as e:
-            raise TxError(f"invalid sealed payload: {e}") from None
+            raise TxError(f"Ungültiger verschlüsselter Inhalt: {e}") from None
         if c["alg"] != "aes-256-gcm" or not _is_hex(kdf["salt"], 32) or not _is_hex(c["nonce"], 24) \
                 or not isinstance(c["ct"], str) or not _is_hex(c["ct"], len(c["ct"])) or len(c["ct"]) < 32:
-            raise TxError("invalid sealed payload encoding")
+            raise TxError("Ungültige Kodierung des verschlüsselten Inhalts.")
         return
-    raise TxError('data payload must be {"text": ...} or {"sealed": ...}')
+    raise TxError('data-payload muss {"text": ...} oder {"sealed": ...} sein.')
 
 
 @register_type("notary")
 def _validate_notary(payload):
     """Proof of existence: only the SHA-256 of a file – no name, size or content (privacy)."""
     if not isinstance(payload, dict) or set(payload) != {"sha256"}:
-        raise TxError('notary payload must be {"sha256": <64 hex chars>}')
+        raise TxError('notary-payload muss {"sha256": <64 Hex-Zeichen>} sein.')
     h = payload["sha256"]
     if not _is_hex(h, 64) or h != h.lower():
-        raise TxError("sha256 must be 64 lowercase hex characters")
+        raise TxError("sha256 muss aus 64 kleingeschriebenen Hex-Zeichen bestehen.")
 
 
 def address(pub_hex: str) -> str:
@@ -135,24 +135,24 @@ def signature_valid(tx: dict) -> bool:
 def validate(tx: dict) -> None:
     """Full stateless validation. Raises TxError."""
     if not isinstance(tx, dict) or set(tx) != ALL_FIELDS:
-        raise TxError("transaction has missing or unexpected fields")
+        raise TxError("Transaktion hat fehlende oder unerwartete Felder.")
     if tx["version"] != TX_VERSION:
-        raise TxError(f"unsupported tx version {tx['version']!r}")
+        raise TxError(f"Nicht unterstützte Transaktionsversion {tx['version']!r}")
     if tx["type"] not in _TYPES:
-        raise TxError(f"unknown tx type {tx['type']!r}")
+        raise TxError(f"Unbekannter Transaktionstyp {tx['type']!r}")
     ts = tx["timestamp"]
     if not isinstance(ts, int) or isinstance(ts, bool) or ts < 0:
-        raise TxError("invalid timestamp")
+        raise TxError("Ungültiger Zeitstempel.")
     if not _is_hex(tx["nonce"], 32) or not _is_hex(tx["sender"], 64) or not _is_hex(tx["signature"], 128):
-        raise TxError("invalid nonce/sender/signature encoding")
+        raise TxError("Ungültige Kodierung von nonce/sender/signature.")
     try:
         size = len(canonical(tx))
     except SerializationError as e:
         raise TxError(str(e)) from None
     if size > MAX_TX_BYTES:
-        raise TxError(f"transaction larger than {MAX_TX_BYTES} bytes")
+        raise TxError(f"Transaktion größer als {MAX_TX_BYTES} Bytes.")
     _TYPES[tx["type"]](tx["payload"])
     if tx["id"] != tx_id(tx):
-        raise TxError("transaction id does not match content")
+        raise TxError("Transaktions-ID passt nicht zum Inhalt.")
     if not signature_valid(tx):
-        raise TxError("invalid signature")
+        raise TxError("Ungültige Signatur.")

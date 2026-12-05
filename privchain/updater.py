@@ -37,7 +37,7 @@ class UpdateError(Exception):
 def parse_version(v: str) -> tuple:
     m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", v.strip())
     if not m:
-        raise UpdateError(f"invalid version {v!r}")
+        raise UpdateError(f"Ungültige Version {v!r}")
     return tuple(int(x) for x in m.groups())
 
 
@@ -56,19 +56,19 @@ def verify_release(version: str, data: bytes, sig_hex: str, pubkey: str | None =
 
 def _get(url: str, limit: int) -> bytes:
     if not url.startswith("https://"):
-        raise UpdateError("refusing non-HTTPS URL")
+        raise UpdateError("URL ohne HTTPS abgelehnt.")
     req = urllib.request.Request(url, headers=UA)
     with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as r:
         data = r.read(limit + 1)
     if len(data) > limit:
-        raise UpdateError("download too large")
+        raise UpdateError("Download zu groß.")
     return data
 
 
 def check(current: str = __version__) -> dict:
     """Ask GitHub for the latest release. Returns {"available": bool, ...}."""
     if not UPDATE_PUBKEY:
-        raise UpdateError("updates are not configured in this build")
+        raise UpdateError("Updates sind in diesem Build nicht eingerichtet.")
     rel = json.loads(_get(f"https://api.github.com/repos/{REPO}/releases/latest", 1 << 20))
     latest = rel.get("tag_name", "")
     info = {"current": current, "latest": latest.lstrip("v"), "available": False,
@@ -78,7 +78,7 @@ def check(current: str = __version__) -> dict:
     assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
     exe = next((n for n in assets if ASSET_RE.match(n) and ASSET_RE.match(n).group(1) == latest.lstrip("v")), None)
     if not exe or exe + ".sig" not in assets:
-        raise UpdateError("release has no signed installer")
+        raise UpdateError("Das Release hat keinen signierten Installer.")
     info.update(available=True, installer_url=assets[exe], signature_url=assets[exe + ".sig"], filename=exe)
     return info
 
@@ -87,11 +87,11 @@ def download_verified(info: dict, current: str = __version__) -> Path:
     """Download the installer and verify its signature. Returns the local path."""
     version = info["latest"]
     if parse_version(version) <= parse_version(current):
-        raise UpdateError("not a newer version")
+        raise UpdateError("Keine neuere Version.")
     sig = _get(info["signature_url"], 1024).decode("ascii", "replace")
     data = _get(info["installer_url"], MAX_DOWNLOAD)
     if not verify_release(version, data, sig):
-        raise UpdateError("SIGNATURE INVALID – update rejected")
+        raise UpdateError("Signatur ungültig – Update abgelehnt.")
     path = Path(tempfile.mkdtemp(prefix="privchain-update-")) / info["filename"]
     path.write_bytes(data)
     return path

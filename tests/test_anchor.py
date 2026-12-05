@@ -166,7 +166,7 @@ class VerifyBitcoinTest(unittest.TestCase):
     def test_pending_proof_cannot_be_verified(self):
         with fake_calendars():
             data, _ = anchor.stamp(H)
-        with self.assertRaisesRegex(anchor.AnchorError, "no Bitcoin attestation"):
+        with self.assertRaisesRegex(anchor.AnchorError, "noch keine Bitcoin-Bestätigung"):
             anchor.verify_bitcoin(data, get=lambda u: (_ for _ in ()).throw(AssertionError("network")))
 
 

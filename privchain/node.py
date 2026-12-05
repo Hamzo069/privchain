@@ -79,7 +79,7 @@ def initialize(dd: DataDir, node_password: str, wallet_password: str) -> tuple[s
     if dd.db.exists() or dd.node_key.exists() or dd.user_wallet.exists():
         raise WalletError(f"{dd.root} already contains a chain")
     if min(len(node_password), len(wallet_password)) < 8:
-        raise WalletError("password must have at least 8 characters")
+        raise WalletError("Das Passwort braucht mindestens 8 Zeichen.")
     words = new_words()
     authority = crypto.derive_key(seed(words), NODE_PATH)
     # the words (-> authority key) live only in node.wallet; user.wallet gets the user branch
@@ -107,7 +107,7 @@ def recover(dd: DataDir, store, words: str, wallet_password: str, node_password:
 
     words = check_words(words)
     if len(wallet_password) < 8:
-        raise WalletError("password must have at least 8 characters")
+        raise WalletError("Das Passwort braucht mindestens 8 Zeichen.")
     s = seed(words)
     txs = [t for _, _, b in store.iter_blocks() for t in b["txs"]] + store.mempool()
     senders = {t["sender"] for t in txs}
@@ -126,7 +126,7 @@ def recover(dd: DataDir, store, words: str, wallet_password: str, node_password:
     authority = crypto.derive_key(s, NODE_PATH)
     node_ok = authority.public_hex in store.get_block(0)["header"]["extra"].get("authorities", [])
     if node_ok and len(node_password) < 8:
-        raise WalletError("node password must have at least 8 characters")
+        raise WalletError("Das Node-Passwort braucht mindestens 8 Zeichen.")
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     targets = [dd.user_wallet] + ([dd.node_key] if node_ok else [])

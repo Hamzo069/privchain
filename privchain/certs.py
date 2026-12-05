@@ -25,10 +25,10 @@ FIELDS = {"issuer_name": 80, "title": 120, "holder": 120, "details": 1000, "issu
 def check_content(c) -> dict:
     """Validates untrusted certificate content (e.g. from a file someone hands you)."""
     if not isinstance(c, dict) or set(c) != set(FIELDS):
-        raise ValidationError("not a PrivChain certificate (unexpected fields)")
+        raise ValidationError("Kein PrivChain-Zertifikat (unerwartete Felder).")
     for k, limit in FIELDS.items():
         if not isinstance(c[k], str) or len(c[k]) > limit or (k != "details" and not c[k].strip()):
-            raise ValidationError(f"certificate field {k!r} is missing or too long")
+            raise ValidationError(f"Zertifikatsfeld {k!r} fehlt oder ist zu lang.")
     return c
 
 
@@ -67,7 +67,7 @@ def revoke(chain: Blockchain, wallet: Wallet, cert_tx: str) -> dict:
 def verify(store, doc) -> dict:
     """Status of a certificate file: valid / revoked / unknown, against confirmed blocks only."""
     if not isinstance(doc, dict) or doc.get("format") != FORMAT:
-        raise ValidationError("not a PrivChain certificate file")
+        raise ValidationError("Keine PrivChain-Zertifikatsdatei.")
     d = digest(doc.get("content"))
     cert = Ledger.from_store(store).certs.get(d)
     if cert is None:
