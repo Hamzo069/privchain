@@ -23,53 +23,75 @@ class Network:
         self.peer_status: dict[str, dict] = {}
         self._stop = threading.Event()
         self._ready = threading.Event()
+        self._life = threading.Lock()  # start()/stop() bodies
+        self._mu = threading.Lock()  # run identity check + state writes (see _current)
+        self._thread = None
         self.relay = Relay(dd, lock, self)
 
     # -- lifecycle ---------------------------------------------------------------------------
     def start(self) -> None:
-        if self.server:
-            return
-        port = self.dd.config().get("p2p_port") or free_port()  # stable, so a local test peer keeps its address
-        self.dd.update_config(p2p_port=port)
-        self.server = p2p.make_p2p_server(self.dd, self.lock, port, own_onion=lambda: self.onion)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self._stop.clear()
-        self._ready.clear()
-        threading.Thread(target=self._run, daemon=True).start()
-        threading.Thread(target=self.relay.run, args=(self._stop,), daemon=True).start()
+        with self._life:  # fast off/on from several request threads must never start two sync loops
+            if self.server:
+                return
+            port = self.dd.config().get("p2p_port") or free_port()  # stable, so a local test peer keeps its address
+            self.dd.update_config(p2p_port=port)
+            self.server = p2p.make_p2p_server(self.dd, self.lock, port, own_onion=lambda: self.onion)
+            threading.Thread(target=self.server.serve_forever, daemon=True).start()
+            stop = self._stop = threading.Event()  # own event per run: an old loop never sees the new run's "on"
+            self._ready.clear()
+            self._thread = threading.Thread(target=self._run, args=(stop,), daemon=True)
+            self._thread.start()
+            threading.Thread(target=self.relay.run, args=(stop,), daemon=True).start()
 
-    def _run(self) -> None:
+    def _current(self, stop: threading.Event, **values) -> bool:
+        """Set attributes only while `stop` is the live run; False = this run was stopped/replaced."""
+        with self._mu:
+            if stop is not self._stop or stop.is_set():
+                return False
+            for k, v in values.items():
+                setattr(self, k, v)
+            return True
+
+    def _run(self, stop: threading.Event | None = None) -> None:
+        stop = stop or self._stop
         if self.use_tor:
-            self.state, self.error = "starting", None
+            self._current(stop, state="starting", error=None)
             try:  # any failure (Tor missing, PermissionError, stop() racing us) must end in "error", never hang
-                tor = self.tor = Tor(self.dd.root / "tor", self.server.server_address[1], publish=self.publish_onion)
-                self.onion, self.socks_port = tor.start()
-                if self._stop.is_set():  # stopped while Tor was starting
+                tor = Tor(self.dd.root / "tor", self.server.server_address[1], publish=self.publish_onion)
+                if not self._current(stop, tor=tor):  # stopped before Tor was even created
+                    return
+                onion, socks_port = tor.start()
+                if not self._current(stop, onion=onion, socks_port=socks_port):  # stopped while Tor was starting
                     tor.stop()
                     return
             except Exception as e:
-                if not self._stop.is_set():  # after stop() the state stays "off"
-                    self.state, self.error = "error", str(e) or type(e).__name__
-                self._ready.set()
+                if self._current(stop, state="error", error=str(e) or type(e).__name__):  # after stop(): stays "off"
+                    self._ready.set()
                 return
-        self.state = "ready"
+        if not self._current(stop, state="ready"):
+            return
         self._ready.set()
-        while not self._stop.is_set():
+        while not stop.is_set():
             if self.dd.initialized:
                 self.sync_all()
-            self._stop.wait(SYNC_INTERVAL)
+            stop.wait(SYNC_INTERVAL)
 
     def stop(self) -> None:
-        self._stop.set()
-        if self.tor:
-            self.tor.stop()
-        if self.server:
-            self.server.shutdown()
-            self.server.server_close()
-        self.server = self.tor = self.onion = self.socks_port = None
-        self.state = "off"
-        self._ready.set()  # wake wait_ready(); it reports "off"
-        self.relay.wake.set()  # let the relay thread see the stop
+        with self._life:
+            with self._mu:
+                self._stop.set()
+                tor, server, thread = self.tor, self.server, self._thread
+                self.server = self.tor = self.onion = self.socks_port = self._thread = None
+                self.state = "off"
+            if tor:
+                tor.stop()
+            if server:
+                server.shutdown()
+                server.server_close()
+            self._ready.set()  # wake wait_ready(); it reports "off"
+            self.relay.wake.set()  # let the relay thread see the stop
+            if thread and thread is not threading.current_thread():
+                thread.join(5)  # Tor of the old run is down before a new start() can launch another
 
     @property
     def publish_onion(self) -> bool:

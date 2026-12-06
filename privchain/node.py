@@ -6,13 +6,18 @@ import shutil
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
+
+from . import filelock
 
 DB_FILE = "chain.db"
 NODE_KEY_FILE = "node.wallet"     # PoA authority key (block production)
 USER_WALLET_FILE = "user.wallet"  # user keys (transaction signing) – kept separate from node identity
 CONFIG_FILE = "node.json"
 _CONFIG_LOCK = threading.RLock()  # node.json is read-merge-written from several app threads
+_config_depth = 0  # nesting of _config_locked() in the thread holding _CONFIG_LOCK
+JOIN_PENDING = "join_pending"  # node.json key: genesis hash of a joined chain the user has not confirmed yet
 
 
 class DataDir:
@@ -30,9 +35,34 @@ class DataDir:
     def initialized(self) -> bool:
         return self.db.exists()
 
+    @property
+    def join_pending(self) -> str | None:
+        """Genesis hash awaiting confirmation after a join; None = confirmed (also for nodes joined with 1.12)."""
+        v = self.config().get(JOIN_PENDING)
+        return v if isinstance(v, str) and v else None
+
+    @contextmanager
+    def _config_locked(self):
+        """Thread lock + cross-process file lock (app and CLI); only the outermost level takes the file lock."""
+        global _config_depth
+        with _CONFIG_LOCK:
+            if _config_depth:
+                _config_depth += 1
+                try:
+                    yield
+                finally:
+                    _config_depth -= 1
+                return
+            with filelock.locked(self.config_path):
+                _config_depth = 1
+                try:
+                    yield
+                finally:
+                    _config_depth = 0
+
     def config(self) -> dict:
         # read under the lock too: on Windows os.replace fails while another thread has the file open
-        with _CONFIG_LOCK:
+        with self._config_locked():
             try:
                 cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
                 if isinstance(cfg, dict):
@@ -48,8 +78,8 @@ class DataDir:
             return {}
 
     def write_config(self, cfg: dict) -> None:
-        with _CONFIG_LOCK:
-            self.root.mkdir(parents=True, exist_ok=True)
+        self.root.mkdir(parents=True, exist_ok=True)
+        with self._config_locked():
             tmp = self.config_path.with_name(CONFIG_FILE + ".tmp")
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, indent=2)
@@ -65,7 +95,8 @@ class DataDir:
                     time.sleep(0.05)
 
     def update_config(self, **values) -> None:
-        with _CONFIG_LOCK:
+        self.root.mkdir(parents=True, exist_ok=True)
+        with self._config_locked():
             self.write_config({**self.config(), **values})
 
 
@@ -94,6 +125,67 @@ def initialize(dd: DataDir, node_password: str, wallet_password: str) -> tuple[s
         store.close()
     dd.update_config(genesis_hash=g["hash"], created=g["header"]["timestamp"], recovery_words=True)
     return g["hash"], words
+
+
+def join(dd: DataDir, lock, net, peer_addr: str, wallet_password: str) -> dict:
+    """Join an existing chain: switch the network on, replicate the peer's chain, create a fresh user wallet.
+    The chain stays join_pending until join_confirm() (survives reloads; the UI must show the genesis hash).
+    On failure the network is switched off again if it was off before. -> {"genesis", "words", "sync"}"""
+    from . import p2p
+    from .chain import ValidationError
+    from .wallet import Wallet, WalletError, new_words
+
+    if len(wallet_password) < 8:
+        raise WalletError("Das Passwort braucht mindestens 8 Zeichen.")
+    if dd.initialized:
+        raise ValidationError("Dieser Node hat bereits eine Blockchain.")
+    was_on = bool(dd.config().get("network_enabled"))
+    try:
+        dd.update_config(network_enabled=True)
+        net.start()
+        net.wait_ready()
+        peer = net.peer(peer_addr)
+        with lock:
+            genesis = p2p.join(dd, peer)
+            dd.update_config(**{JOIN_PENDING: genesis})  # before anything else can fail: never unconfirmed + unlocked
+            words = new_words()
+            Wallet.create(dd.user_wallet, wallet_password, words=words)
+            dd.update_config(recovery_words=True)
+    except BaseException:
+        if not was_on:
+            dd.update_config(network_enabled=False)
+            net.stop()
+        raise
+    try:
+        synced = p2p.sync(dd, lock, peer)
+    except p2p.PeerError as e:
+        synced = {"error": str(e)}
+    return {"genesis": genesis, "words": words, "sync": synced}
+
+
+def join_confirm(dd: DataDir) -> None:
+    """The user compared the genesis hash out of band: unlock writing."""
+    from .chain import ValidationError
+
+    if not dd.join_pending:
+        raise ValidationError("Es gibt keinen Beitritt zu bestätigen.")
+    dd.update_config(**{JOIN_PENDING: None})
+
+
+def join_cancel(dd: DataDir, lock, net) -> None:
+    """Genesis did not match: switch the network off, set the joined chain aside (renamed, never deleted).
+    Only allowed while the join waits for confirmation."""
+    from .chain import ValidationError
+
+    if not dd.join_pending:
+        raise ValidationError("Nichts abzubrechen.")
+    net.stop()
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    with lock, dd._config_locked():
+        for f in (dd.db, dd.user_wallet, dd.config_path):
+            if f.exists():
+                f.replace(f.with_name(f"{f.name}.rejected-{stamp}"))
+        dd.update_config(network_enabled=False)
 
 
 GAP_LIMIT = 100  # stop scanning after this many unused derived keys in a row
@@ -166,9 +258,9 @@ def backup(dd: DataDir, dest: Path, store) -> Path:
         for f in (dd.node_key, dd.user_wallet, dd.config_path):
             if f.exists():
                 shutil.copy2(f, part / f.name)
-        for d in (dd.ots, dd.certs, dd.notary):
+        for d in (dd.ots, dd.certs, dd.notary, dd.root / "tor" / "hs"):  # tor/hs = onion identity (keys only)
             if d.exists():
-                shutil.copytree(d, part / d.name)
+                shutil.copytree(d, part / d.relative_to(dd.root))
         part.rename(dest)
     except BaseException:
         shutil.rmtree(part, ignore_errors=True)
