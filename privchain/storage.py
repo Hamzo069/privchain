@@ -5,14 +5,18 @@ The public methods of `SQLiteStorage` are the storage contract; another backend
 so the database can be inspected and re-verified with any SQLite tool – the `txs`
 table is only an index into the block JSON, not a second source of truth.
 """
+import os
 import shutil
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .serialize import canonical, loads
 
 MEMPOOL_TTL = 24 * 3600  # pending txs whose own timestamp is older are dropped (spam must not stay forever)
+INTEGRITY_TTL = 600  # s; PRAGMA integrity_check reads the whole file, so read requests reuse its result
+_INTEGRITY: dict[str, tuple] = {}  # realpath -> (tip, monotonic time, result)
 _LIVE = "json_extract(raw, '$.timestamp') >= ?"
 
 # Index i = migration to schema version i+1. Append only, never edit an applied migration.
@@ -47,6 +51,7 @@ class SQLiteStorage:
             self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.readonly = readonly
+        self._batch = False
         if not readonly:
             self.migrate()
         elif self.schema_version() > SCHEMA_VERSION:
@@ -70,6 +75,15 @@ class SQLiteStorage:
         r = self.db.execute("SELECT MAX(height) FROM blocks").fetchone()[0]
         return -1 if r is None else r
 
+    def tip(self) -> tuple[int, str] | None:
+        """(height, hash) of the last block without parsing it; None if empty."""
+        r = self.db.execute("SELECT height, hash FROM blocks ORDER BY height DESC LIMIT 1").fetchone()
+        return tuple(r) if r else None
+
+    def block_hash(self, height: int) -> str | None:
+        r = self.db.execute("SELECT hash FROM blocks WHERE height=?", (height,)).fetchone()
+        return r[0] if r else None
+
     def get_block(self, height: int) -> dict | None:
         r = self.db.execute("SELECT raw FROM blocks WHERE height=?", (height,)).fetchone()
         return loads(r[0]) if r else None
@@ -86,15 +100,40 @@ class SQLiteStorage:
 
     def append_block(self, block: dict) -> None:
         """Atomically store a block, index its txs and drop them from the mempool."""
-        with self.db:
-            self.db.execute("INSERT INTO blocks(height, hash, raw) VALUES (?,?,?)",
-                            (block["header"]["height"], block["hash"], canonical(block).decode()))
-            for i, tx in enumerate(block["txs"]):
-                self.db.execute("INSERT INTO txs(id, height, idx) VALUES (?,?,?)", (tx["id"], block["header"]["height"], i))
-                self.db.execute("DELETE FROM mempool WHERE id=?", (tx["id"],))
-                digest = _digest(tx)
-                if digest:
-                    self.db.execute("INSERT INTO digests(sha256, tx_id) VALUES (?,?)", (digest, tx["id"]))
+        if not self._batch:
+            with self.db:
+                self._insert_block(block)
+            return
+        self.db.execute("SAVEPOINT block")  # inside batch(): the block stays all-or-nothing
+        try:
+            self._insert_block(block)
+        except BaseException:
+            self.db.execute("ROLLBACK TO block")
+            raise
+        finally:
+            self.db.execute("RELEASE block")
+
+    @contextmanager
+    def batch(self):
+        """Group append_block calls into one transaction: one fsync per batch instead of per block.
+        Blocks appended before an error are kept (committed on exit), like separate append_block calls."""
+        self.db.execute("BEGIN")
+        self._batch = True
+        try:
+            yield
+        finally:
+            self._batch = False
+            self.db.commit()
+
+    def _insert_block(self, block: dict) -> None:
+        self.db.execute("INSERT INTO blocks(height, hash, raw) VALUES (?,?,?)",
+                        (block["header"]["height"], block["hash"], canonical(block).decode()))
+        for i, tx in enumerate(block["txs"]):
+            self.db.execute("INSERT INTO txs(id, height, idx) VALUES (?,?,?)", (tx["id"], block["header"]["height"], i))
+            self.db.execute("DELETE FROM mempool WHERE id=?", (tx["id"],))
+            digest = _digest(tx)
+            if digest:
+                self.db.execute("INSERT INTO digests(sha256, tx_id) VALUES (?,?)", (digest, tx["id"]))
 
     # -- transactions --------------------------------------------------------
     def get_tx(self, tx_id: str):
@@ -165,6 +204,15 @@ class SQLiteStorage:
 
     def close(self) -> None:
         self.db.close()
+
+
+def integrity_cached(store: SQLiteStorage) -> str:
+    """integrity_check() for read requests: recomputed when the tip changed, at most every INTEGRITY_TTL."""
+    key, tip, now = os.path.realpath(store.path), store.tip(), time.monotonic()
+    c = _INTEGRITY.get(key)
+    if c is None or (c[0] != tip and now - c[1] >= INTEGRITY_TTL):
+        c = _INTEGRITY[key] = (tip, now, store.integrity_check())
+    return c[2]
 
 
 def _cutoff() -> int:

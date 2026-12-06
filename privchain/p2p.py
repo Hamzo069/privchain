@@ -373,15 +373,17 @@ def sync(dd: DataDir, lock, peer: Peer) -> dict:
             s = SQLiteStorage(dd.db)
             try:
                 chain = Blockchain(s)
-                for i, b in enumerate(batch):
-                    if b["header"]["height"] != ours + 1 + i:
-                        raise PeerError("Peer hat Blöcke in falscher Reihenfolge gesendet.")
-                    if b["header"]["height"] <= s.height():
-                        continue  # a concurrent sync stored it meanwhile
-                    if i == 0 and b["header"]["prev_hash"] != s.get_block(s.height())["hash"]:
-                        raise _fork(s.height())
-                    chain.accept_block(b)
-                    received += 1
+                st = chain.state()  # once per batch: accept_block advances it, no chain replay per block
+                with s.batch():
+                    for i, b in enumerate(batch):
+                        if b["header"]["height"] != ours + 1 + i:
+                            raise PeerError("Peer hat Blöcke in falscher Reihenfolge gesendet.")
+                        if b["header"]["height"] <= s.height():
+                            continue  # a concurrent sync stored it meanwhile
+                        if i == 0 and b["header"]["prev_hash"] != s.get_block(s.height())["hash"]:
+                            raise _fork(s.height())
+                        chain.accept_block(b, st)
+                        received += 1
                 if s.height() <= ours:  # every round must make progress, so a lying peer cannot keep us looping
                     raise PeerError("Peer hat keine neuen Blöcke gesendet.")
             except PeerError:

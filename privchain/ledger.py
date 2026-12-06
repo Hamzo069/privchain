@@ -18,7 +18,8 @@ Rules (checked for every block, so double spends or overdrafts can never become 
                                              v2: unique per (fingerprint, issuer address) – the v2 fingerprint
                                              includes the issuer key, so a copied one cannot block the issuer.
   cert_revoke   {cert}                       revokes a cert_issue tx; only its original issuer (same key) may.
-shortcut: the ledger is rebuilt from genesis on each use (O(chain)); add a cached state table when chains get large.
+The confirmed state is cached per DB and tip (chain.cached_state); only new blocks are replayed.
+shortcut: the cache keeps every tx id in RAM (~100 B each, ~100 MB at 1M txs); switch to a SQLite lookup then.
 """
 import re
 from collections import defaultdict
@@ -188,10 +189,9 @@ class Ledger:
 
     @classmethod
     def from_store(cls, store, include_mempool: bool = False) -> "Ledger":
-        led = cls()
-        for _, _, b in store.iter_blocks():
-            for t in b["txs"]:
-                led.apply(t)
+        from .chain import cached_state  # lazy: chain imports ledger
+        st = cached_state(store)
+        led = st.ledger.copy() if st else cls()
         if include_mempool:
             for t in store.mempool():
                 try:
