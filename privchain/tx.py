@@ -30,6 +30,8 @@ DOMAIN_V2 = b"privchain/tx/v2"
 BODY_FIELDS_V2 = ("version", "chain", "type", "timestamp", "nonce", "sender", "payload")
 ALL_FIELDS_V2 = set(BODY_FIELDS_V2) | {"signature", "id"}
 MAX_COSIGNERS = 7
+# consensus rule for sealed v2 payloads: frozen copy of crypto.DEFAULT_KDF (1.12), must never follow later changes
+CONSENSUS_KDF = {"t": 3, "m": 65536, "p": 4}
 NOTARY_DOMAIN = b"privchain/notary/v2"
 PAYLOAD_AAD = b"privchain/tx-payload/v1"
 
@@ -82,7 +84,7 @@ def _validate_data(payload, version=1):
                     or set(c) != {"alg", "nonce", "ct"}:
                 raise TxError("Unerwartete Felder im verschlüsselten Inhalt.")
             crypto.check_kdf_params(kdf)
-            if version >= 2 and any(kdf[k] != crypto.DEFAULT_KDF[k] for k in ("t", "m", "p")):
+            if version >= 2 and any(kdf[k] != CONSENSUS_KDF[k] for k in ("t", "m", "p")):
                 raise TxError("Verschlüsselungsparameter weichen von den Standardwerten ab.")
         except (TypeError, KeyError, crypto.CryptoError) as e:
             raise TxError(f"Ungültiger verschlüsselter Inhalt: {e}") from None
@@ -204,7 +206,7 @@ def validate(tx: dict) -> None:
 def _check_cosigners(tx: dict) -> None:
     """v2: the keys that signed a transfer are exactly its inputs (sender + cosigners, each signature checked)."""
     cos = tx.get("cosigners")
-    if cos is not None:
+    if "cosigners" in tx:  # presence, not truthiness: "cosigners": null would change the bytes but not the id
         if tx["type"] != "transfer" or not isinstance(cos, list) or not 1 <= len(cos) <= MAX_COSIGNERS:
             raise TxError(f"cosigners nur bei Überweisungen, 1 bis {MAX_COSIGNERS} Einträge.")
         if any(not isinstance(c, dict) or set(c) != {"pub", "sig"} or not _hex64_lower(c["pub"])
@@ -218,5 +220,5 @@ def _check_cosigners(tx: dict) -> None:
             raise TxError("Ungültige Mitsignatur.")
     if tx["type"] == "transfer":
         keys = [tx["sender"]] + [c["pub"] for c in cos or ()]
-        if sorted(address(k) for k in keys) != sorted(tx["payload"]["inputs"]):
+        if sorted(address(k) for k in keys) != sorted(i["from"] for i in tx["payload"]["inputs"]):
             raise TxError("Die Signaturen passen nicht zu den Eingangsadressen.")

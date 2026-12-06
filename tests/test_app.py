@@ -23,6 +23,8 @@ class AppApiTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         home = Path(self._tmp.name)
         self._kdf = mock.patch.object(crypto, "DEFAULT_KDF", FAST_KDF)
+        self._ckdf = mock.patch.object(txm, "CONSENSUS_KDF", FAST_KDF)  # sealed v2 payloads in this test
+        self._ckdf.start()
         self._kdf.start()
         self.dd = DataDir(home / "data")
         self.installed = []
@@ -35,6 +37,7 @@ class AppApiTest(unittest.TestCase):
         self.srv.shutdown()
         self.srv.server_close()
         self._kdf.stop()
+        self._ckdf.stop()
         self._tmp.cleanup()
 
     def req(self, method, path, body=None, token=TOKEN, ctype="application/json", host=None):

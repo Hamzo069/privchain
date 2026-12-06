@@ -1616,9 +1616,9 @@ async function txPage(id) {
     r.token && t.type === "token_create" ? kv([["Neuer Token", r.token.symbol + " – " + r.token.name],
       ["Gesamtmenge", fmtNum(r.token.supply)], ["An", link("#/address/" + r.token.to, r.token.to, "mono")]]) :
     r.token && r.token.outputs ? el("div", {}, kv([["Token", r.token.token],
-      ["Von (ganz ausgegeben)", el("span", {}, ...r.token.inputs.flatMap((a, i) => [i ? el("br") : "", link("#/address/" + a, a, "mono")]))],
+      ["Von", el("span", {}, ...r.token.inputs.flatMap((a, i) => [i ? el("br") : "", fmtNum(a.amount) + " von ", link("#/address/" + a.from, a.from, "mono")]))],
       ...r.token.outputs.map((o) => ["An", el("span", {}, fmtNum(o.amount) + " an ", link("#/address/" + o.to, o.to, "mono"))])]),
-      el("p", { class: "hint" }, "Format ab PrivChain 1.12: Jede Absender-Adresse wird vollständig ausgegeben. Ein Rest ist eine normale Ausgabe, " +
+      el("p", { class: "hint" }, "Format ab PrivChain 1.12: Jeder Eingang nennt seinen Betrag. Die Wallet gibt jede Absender-Adresse ganz aus, ein Rest ist eine normale Ausgabe, " +
         "nicht als Wechselgeld gekennzeichnet. Mehrere Absender-Adressen in einer Überweisung gehören erkennbar derselben Person.")) :
     r.token ? kv([["Token", r.token.token], ["Menge", fmtNum(r.token.amount)],
       ["Von", link("#/address/" + r.sender_address, r.sender_address, "mono")], ["An", link("#/address/" + r.token.to, r.token.to, "mono")],

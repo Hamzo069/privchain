@@ -50,7 +50,7 @@ def send(chain: Blockchain, wallet: Wallet, symbol: str, to: str, amount: int) -
         group, total = [], 0
         while sources and len(group) < MAX_IO and total < remaining:
             bal, addr = sources.pop(0)
-            group.append(addr)
+            group.append({"from": addr, "amount": bal})  # spent in full: no change label, nothing left behind
             total += bal
         part = min(total, remaining)
         outputs = [{"to": to, "amount": part}]
@@ -58,7 +58,7 @@ def send(chain: Blockchain, wallet: Wallet, symbol: str, to: str, amount: int) -
             outputs.append({"to": receive_address(wallet), "amount": total - part})
         rnd.shuffle(group)
         rnd.shuffle(outputs)
-        keys = [wallet.key_for(a) for a in group]
+        keys = [wallet.key_for(i["from"]) for i in group]
         t = txm.create(keys[0], "transfer", {"token": symbol, "inputs": group, "outputs": outputs},
                        chain=chain.chain_id, cosign=keys[1:])
         chain.submit(t)
@@ -84,7 +84,7 @@ def history(store, wallet: Wallet) -> list[dict]:
         if t["type"] not in ("token_create", "transfer"):
             return led.apply(t)
         sym = p["symbol"] if t["type"] == "token_create" else p["token"]
-        touched = mine & ({p.get("to"), p.get("change"), txm.address(t["sender"])} | set(p.get("inputs", ()))
+        touched = mine & ({p.get("to"), p.get("change"), txm.address(t["sender"])} | {i["from"] for i in p.get("inputs", ())}
                           | {o["to"] for o in p.get("outputs", ())})
         before = sum(led.balance(sym, a) for a in touched)
         led.apply(t)

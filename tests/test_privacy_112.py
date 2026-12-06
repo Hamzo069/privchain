@@ -83,7 +83,8 @@ class RelayTest(NodeFixture):
 
     def test_rejected_tx_is_not_resent_but_rate_limited_is(self):
         log = []
-        with fake_socks([(400, b'{"error": "kaputt"}'), (200, b'{"status": "known"}'), (429, b'{"error": "x"}')], log):
+        final = "{\"error\": \"Ungültige Transaktion: kaputt\"}".encode()  # format error: final
+        with fake_socks([(400, final), (200, b'{"status": "known"}'), (429, b'{"error": "x"}')], log):
             self.assertEqual(self.net.relay.relay_once(delay=0), 1)
         with fake_socks([], log):
             self.assertEqual(self.net.relay.relay_once(delay=0), 1)  # only the rate-limited tx again

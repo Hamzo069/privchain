@@ -27,8 +27,8 @@ Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur
   ein bekanntes Formular hat, kann nicht mehr nachsehen, ob du es notarisiert hast. Auf diesem PC findet die App die
   Notarisierung weiter allein über die Datei (Salts liegen in `notary/` und im Backup). Auf anderen Nodes braucht die
   Prüfung den Salt: App-Feld „Salt aus dem Nachweis“ oder „Nachweis.json laden“, Kommandozeile `privchain verify --salt`.
-- Token-Überweisungen haben mehrere Absender- und Empfänger-Adressen in zufälliger Reihenfolge. Jede Absender-Adresse
-  wird ganz ausgegeben, der Rest ist eine normale Ausgabe ohne Kennzeichnung als Wechselgeld. Mehrere Absender-Adressen
+- Token-Überweisungen haben mehrere Absender- und Empfänger-Adressen in zufälliger Reihenfolge. Jeder Eingang nennt
+  seinen Betrag, die Wallet gibt jede Absender-Adresse ganz aus, der Rest ist eine normale Ausgabe ohne Kennzeichnung als Wechselgeld. Mehrere Absender-Adressen
   in einer Überweisung bleiben als zusammengehörig erkennbar, wie vorher die gleichzeitigen Einzelüberweisungen.
 - Transaktionen im alten Format v1 bleiben gültig. Bestehende Blockchains, PDFs und Zertifikatsdateien lassen sich
   weiter prüfen.
@@ -40,7 +40,7 @@ Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur
   Teilnehmer erreichbar“), das braucht man nur, wenn sich andere Teilnehmer direkt verbinden sollen.
 - Bitcoin-Verankerung läuft bei eingeschaltetem Netzwerk über Tor. Ist Tor noch nicht bereit, gibt es eine Fehlermeldung
   statt einer direkten Verbindung. „Alle aktualisieren“ läuft im Hintergrund, ein Nachweis nach dem anderen mit 10 bis
-  60 Sekunden Pause. `privchain anchor-update` verweigert bei eingeschaltetem Netzwerk.
+  60 Sekunden Pause. `privchain anchor` und `privchain anchor-update` verweigern bei eingeschaltetem Netzwerk.
 - Peers verraten keine App-Version und keine Uhrzeit mehr (`/p2p/info` ohne Version, Antworten ohne `Date`/`Server`).
   Neu ist eine Protokollnummer (2).
 - Höchstens 10 fremde Transaktionen pro Minute je Tor-Verbindung, zusätzlich zur Obergrenze von 60 insgesamt.

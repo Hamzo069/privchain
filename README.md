@@ -120,7 +120,7 @@ Statt `privchain` geht immer auch `python -m privchain`.
 | `privchain tx add --text "…" --from-address pc1…` | bewusst eine bestehende Adresse wiederverwenden |
 | `privchain tx show <id> [--decrypt]` | Transaktion anzeigen, ggf. entschlüsseln |
 | `privchain notarize <datei>` | Fingerabdruck einer Datei mit zufälligem Salt als Transaktion speichern (kein Name, keine Größe). Gibt den Salt aus. |
-| `privchain anchor <datei>` | Fingerabdruck über OpenTimestamps in Bitcoin verankern (**Netzwerk**, nur auf Befehl) |
+| `privchain anchor <datei>` | Fingerabdruck über OpenTimestamps in Bitcoin verankern (**Netzwerk**, direkt, nur auf Befehl). Verweigert, solange das Netzwerk eingeschaltet ist. |
 | `privchain anchor-update` | fertige Bitcoin-Nachweise abholen (**Netzwerk**, direkt, einzeln mit Pausen). Verweigert, solange das Netzwerk eingeschaltet ist: dann in der App aktualisieren (über Tor). Nachweise liegen in `privchain-data/ots/`. |
 | `privchain verify <datei> [--salt <hex>]` | prüfen, ob/wann die Datei notarisiert wurde und unverändert ist (Exit 0 = ja, 3 = nein). `--salt` aus dem Nachweis braucht es nur für Notarisierungen von einem anderen Node. |
 | `privchain block create` | ausstehende Transaktionen in einen neuen Block aufnehmen |

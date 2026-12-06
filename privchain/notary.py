@@ -64,9 +64,10 @@ def salts(salt_dir, file_sha256: str, salt: str | None = None) -> list[str]:
 def lookup(store, salt_dir, file_sha256: str, salt: str | None = None) -> list[tuple]:
     """All notarizations of a file: v1 by its bare hash, v2 by every known salt.
     [(tx, height|None)], confirmed oldest first, pending last (as store.find_digest)."""
-    found = store.find_digest(_check_sha(file_sha256))
+    # a bare hash only matches v1 records and a commit only v2 ones (a v1 sha256 may equal some v2 commit)
+    found = [f for f in store.find_digest(_check_sha(file_sha256)) if f[0]["version"] == 1]
     for s in salts(salt_dir, file_sha256, salt):
-        found += store.find_digest(txm.notary_commit(s, file_sha256))
+        found += [f for f in store.find_digest(txm.notary_commit(s, file_sha256)) if f[0]["version"] == 2]
     confirmed = sorted((f for f in found if f[1] is not None), key=lambda f: f[1])
     return confirmed + [f for f in found if f[1] is None]
 

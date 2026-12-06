@@ -129,18 +129,22 @@ class TransferV2Test(KdfFixture, unittest.TestCase):
         src = other.key_for(keys[0]["address"])
         a = txm.address(src.public_hex)
 
-        def transfer(outputs, inputs=(a,), cosign=()):
-            return txm.create(src, "transfer", {"token": "PUNKT", "inputs": list(inputs), "outputs": outputs},
+        def transfer(outputs, inputs=((a, 50),), cosign=()):
+            return txm.create(src, "transfer", {"token": "PUNKT", "outputs": outputs,
+                                                "inputs": [{"from": f, "amount": n} for f, n in inputs]},
                               chain=self.chain.chain_id, cosign=cosign)
-        with self.assertRaisesRegex(ValidationError, "genau das Guthaben"):     # partial spend is not allowed
-            self.chain.submit(transfer([{"to": me, "amount": 1}]))
+        with self.assertRaisesRegex(txm.TxError, "same amount"):              # inputs and outputs must balance
+            transfer([{"to": me, "amount": 1}])
+        with self.assertRaisesRegex(ValidationError, "Guthaben reicht nicht"):  # more than the input holds
+            self.chain.submit(transfer([{"to": me, "amount": 51}], inputs=((a, 51),)))
         with self.assertRaisesRegex(txm.TxError, "Eingangsadressen"):         # an input without its signature
-            transfer([{"to": me, "amount": 50}], inputs=(a, txm.address(crypto.SigningKey().public_hex)))
+            transfer([{"to": me, "amount": 51}], inputs=((a, 50), (txm.address(crypto.SigningKey().public_hex), 1)))
         with self.assertRaisesRegex(txm.TxError, "overlap"):                  # output back to an input
             transfer([{"to": a, "amount": 50}])
         with self.assertRaises(txm.TxError):                                  # v1 "change" is not v2
-            txm.create(src, "transfer", {"token": "PUNKT", "inputs": [a], "outputs": [{"to": me, "amount": 50}],
-                                         "change": me}, chain=self.chain.chain_id)
+            txm.create(src, "transfer", {"token": "PUNKT", "inputs": [{"from": a, "amount": 50}],
+                                         "outputs": [{"to": me, "amount": 50}], "change": me},
+                       chain=self.chain.chain_id)
         self.chain.submit(transfer([{"to": me, "amount": 50}]))
 
 
@@ -241,7 +245,8 @@ class CompatibilityTest(unittest.TestCase):
         change = crypto.SigningKey(bytes.fromhex(FIXTURE["change_key"]))
         payee = crypto.SigningKey(bytes.fromhex(FIXTURE["payee_key"]))
         dest = txm.address(crypto.SigningKey().public_hex)
-        both = [txm.address(change.public_hex), txm.address(payee.public_hex)]
+        both = [{"from": txm.address(change.public_hex), "amount": 700},
+                {"from": txm.address(payee.public_hex), "amount": 300}]
         chain.submit(txm.create(change, "transfer", {"token": "OLD", "inputs": both,
                                                      "outputs": [{"to": dest, "amount": 1000}]},
                                 chain=chain.chain_id, cosign=[payee]))

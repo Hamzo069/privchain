@@ -152,6 +152,9 @@ def cmd_anchor(dd: DataDir, a):
     digest = file_sha256(a.file)
     if store.get(digest) is not None:
         raise CliError("Bereits verankert – `privchain anchor-update` ausführen.")
+    if dd.config().get("network_enabled"):  # the CLI has no Tor; never fall back to a direct connection (U8)
+        raise CliError("Netzwerk ist eingeschaltet: Datei in der App verankern (über Tor) "
+                       "oder das Netzwerk ausschalten, dann direkt hier.")
     print("Ein verblindeter Hash (nicht die Datei, nicht ihr Hash) geht an die OpenTimestamps-Kalender …")
     data, ok = anchor.stamp(digest)
     store.put(digest, data)

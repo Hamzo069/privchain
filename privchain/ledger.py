@@ -8,9 +8,11 @@ Rules (checked for every block, so double spends or overdrafts can never become 
                                              With `change`, the REST of the signer's balance moves to that
                                              (fresh) address, so the old address ends up empty and is never
                                              reused – the same privacy idea as Bitcoin's change outputs.
-  transfer v2   {token, inputs, outputs}     every input (signed by its key) is spent completely; the
-                                             outputs [{to, amount}] add up to the sum of the inputs. No
-                                             "change" label: the rest is an ordinary output, order random.
+  transfer v2   {token, inputs, outputs}     inputs [{from, amount}] (each signed by its key) need
+                                             0 < amount <= balance; outputs [{to, amount}] add up to the
+                                             inputs. Declared amounts: a payment arriving at an input
+                                             meanwhile cannot invalidate the transfer. The wallet spends
+                                             inputs in full; the rest is an ordinary output (no "change").
   cert_issue    {digest}                     an issuer commits to a certificate by its fingerprint only –
                                              no name or content on chain. v1: each fingerprint exists once.
                                              v2: unique per (fingerprint, issuer address) – the v2 fingerprint
@@ -66,16 +68,21 @@ def _validate_transfer(p, version=1):
         if not isinstance(ins, list) or not 1 <= len(ins) <= MAX_IO or not isinstance(outs, list) \
                 or not 1 <= len(outs) <= MAX_IO:
             raise txm.TxError(f"transfer needs 1 to {MAX_IO} inputs and outputs")
-        for a in ins:
-            _addr(a, "input")
+        for i in ins:
+            if not isinstance(i, dict) or set(i) != {"from", "amount"}:
+                raise txm.TxError("input must be {from, amount}")
+            _addr(i["from"], "from")
+            _int(i["amount"], 1, MAX_SUPPLY, "amount")
         for o in outs:
             if not isinstance(o, dict) or set(o) != {"to", "amount"}:
                 raise txm.TxError("output must be {to, amount}")
             _addr(o["to"], "to")
             _int(o["amount"], 1, MAX_SUPPLY, "amount")
-        tos = [o["to"] for o in outs]
-        if len(set(ins)) != len(ins) or len(set(tos)) != len(tos) or set(ins) & set(tos):
+        froms, tos = [i["from"] for i in ins], [o["to"] for o in outs]
+        if len(set(froms)) != len(froms) or len(set(tos)) != len(tos) or set(froms) & set(tos):
             raise txm.TxError("inputs and outputs must be distinct and must not overlap")
+        if sum(i["amount"] for i in ins) != sum(o["amount"] for o in outs):
+            raise txm.TxError("inputs and outputs must add up to the same amount")
         return
     if not isinstance(p, dict) or set(p) not in ({"token", "to", "amount"}, {"token", "to", "amount", "change"}):
         raise txm.TxError("transfer payload must be {token, to, amount[, change]}")
@@ -136,15 +143,12 @@ class Ledger:
             sym = p["token"]
             if sym not in self.tokens:
                 raise LedgerError(f"Unbekannter Token {sym}")
-            total = 0
-            for a in p["inputs"]:
-                if self.balances[(sym, a)] <= 0:
-                    raise LedgerError(f"Eingangsadresse {a} hat kein {sym}.")
-                total += self.balances[(sym, a)]
-            if sum(o["amount"] for o in p["outputs"]) != total:
-                raise LedgerError(f"Ausgänge müssen genau das Guthaben der Eingänge ergeben ({total} {sym}).")
-            for a in p["inputs"]:
-                self.balances.pop((sym, a))
+            for i in p["inputs"]:
+                have = self.balance(sym, i["from"])
+                if i["amount"] > have:
+                    raise LedgerError(f"Guthaben reicht nicht: {i['from']} hat {have} {sym}, will {i['amount']} senden.")
+            for i in p["inputs"]:
+                self.balances[(sym, i["from"])] -= i["amount"]
             for o in p["outputs"]:
                 self.balances[(sym, o["to"])] += o["amount"]
         elif t["type"] == "transfer":
