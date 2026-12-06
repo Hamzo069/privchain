@@ -26,4 +26,4 @@ privchain-app = "privchain.app:main"
 packages = ["privchain"]
 
 [tool.setuptools.package-data]
-privchain = ["static/*"]
+privchain = ["static/*", "fonts/*"]

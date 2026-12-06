@@ -1,7 +1,7 @@
 import io
 import unittest
 
-from privchain.report import _esc, proof_report
+from privchain.report import _esc, make_pdf, proof_report
 
 
 class ReportTest(unittest.TestCase):
@@ -13,7 +13,7 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF"))
         xref = int(pdf.rsplit(b"startxref\n", 1)[1].split()[0])
         self.assertTrue(pdf[xref:].startswith(b"xref"))      # offsets are consistent
-        self.assertIn(b"x \\(1\\).pdf", pdf)
+        self.assertIn(b"x \\(1\\).pdf", make_pdf([("mono", "x (1).pdf")]))  # Courier text is escaped
 
 
 if __name__ == "__main__":
