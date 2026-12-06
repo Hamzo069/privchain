@@ -77,7 +77,14 @@ def cmd_status(dd: DataDir, a):
     print(f"Genesis       {chain.genesis['hash']}")
     print(f"Neuester      {tip['hash']}  {fmt_time(tip['header']['timestamp'])}")
     print(f"Datenbank     {dd.db}  Schema v{s.schema_version()}  {s.size_bytes()} Bytes")
-    print("Netzwerk      nur lokal (P2P in v1 nicht implementiert)")
+    cfg = dd.config()
+    if not cfg.get("network_enabled"):
+        print("Netzwerk      aus · Daten nur auf diesem PC")
+    else:  # the CLI does not run Tor itself: this is the setting of the desktop app
+        peers = len(cfg.get("peers", []))
+        onion = dd.node_key.exists() or cfg.get("publish_onion") is True
+        print(f"Netzwerk      an (Tor, in der Desktop-App) · {peers} Peer{'' if peers == 1 else 's'} · "
+              f"Onion-Adresse {'veröffentlicht' if onion else 'nicht veröffentlicht'}")
 
 
 def cmd_tx_add(dd: DataDir, a):

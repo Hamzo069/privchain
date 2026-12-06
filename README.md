@@ -58,6 +58,7 @@ Copy-Item "C:\Pfad\zu\privchain-data\*" "$env:LOCALAPPDATA\PrivChain\data\"
 - Jedes Update ist mit einem Ed25519-Schlüssel signiert. Die App installiert nur Dateien, deren Signatur zum
   eingebauten öffentlichen Schlüssel passt, und nur neuere Versionen.
 - Was GitHub sieht: deine IP-Adresse und den User-Agent `privchain-updater`, an dem GitHub PrivChain erkennt. Sonst wird nichts übertragen.
+- **Mit Netzwerk erst den Ersteller aktualisieren** (ab 1.12): Siehe [Update auf 1.12](#update-auf-112-reihenfolge).
 
 ### Neue Version veröffentlichen (für Entwickler)
 Einmalig:
@@ -113,15 +114,15 @@ Statt `privchain` geht immer auch `python -m privchain`.
 | Befehl | Zweck |
 |---|---|
 | `privchain init` | Datenverzeichnis anlegen: Node-Schlüssel, Wallet, Genesis-Block |
-| `privchain status` | Höhe, Anzahl Transaktionen, Genesis, letzter Block, DB-Info |
+| `privchain status` | Höhe, Anzahl Transaktionen, Genesis, letzter Block, DB-Info, Netzwerk (an/aus, Anzahl Peers, Onion-Adresse veröffentlicht oder nicht) |
 | `privchain tx add --text "…"` / `--file datei.txt` | Datentransaktion erstellen (neue Einmal-Adresse) |
 | `privchain tx add --text "…" --encrypt` | Inhalt mit Passphrase verschlüsseln |
 | `privchain tx add --text "…" --from-address pc1…` | bewusst eine bestehende Adresse wiederverwenden |
 | `privchain tx show <id> [--decrypt]` | Transaktion anzeigen, ggf. entschlüsseln |
-| `privchain notarize <datei>` | SHA-256 einer Datei als Transaktion speichern (nur der Hash, kein Name) |
+| `privchain notarize <datei>` | Fingerabdruck einer Datei mit zufälligem Salt als Transaktion speichern (kein Name, keine Größe). Gibt den Salt aus. |
 | `privchain anchor <datei>` | Fingerabdruck über OpenTimestamps in Bitcoin verankern (**Netzwerk**, nur auf Befehl) |
-| `privchain anchor-update` | fertige Bitcoin-Nachweise abholen (**Netzwerk**). Nachweise liegen in `privchain-data/ots/`. |
-| `privchain verify <datei>` | prüfen, ob/wann die Datei notarisiert wurde und unverändert ist (Exit 0 = ja, 3 = nein) |
+| `privchain anchor-update` | fertige Bitcoin-Nachweise abholen (**Netzwerk**, direkt, einzeln mit Pausen). Verweigert, solange das Netzwerk eingeschaltet ist: dann in der App aktualisieren (über Tor). Nachweise liegen in `privchain-data/ots/`. |
+| `privchain verify <datei> [--salt <hex>]` | prüfen, ob/wann die Datei notarisiert wurde und unverändert ist (Exit 0 = ja, 3 = nein). `--salt` aus dem Nachweis braucht es nur für Notarisierungen von einem anderen Node. |
 | `privchain block create` | ausstehende Transaktionen in einen neuen Block aufnehmen |
 | `privchain block show <höhe\|hash>` | Block als JSON |
 | `privchain validate` | Blockchain + Datenbank prüfen (Exit-Code 0 = gültig, 2 = ungültig) |
@@ -150,8 +151,10 @@ Inhalt des Datenverzeichnisses:
 | `chain.db` | Blockchain (SQLite) | Integrität durch Hashes und Signaturen |
 | `node.wallet` | Node-Schlüssel (signiert Blöcke) | Argon2id + AES-256-GCM |
 | `user.wallet` | deine Transaktionsschlüssel | Argon2id + AES-256-GCM, **auch Adressen verschlüsselt** |
-| `node.json` | gepinnter Genesis-Hash, Einstellungen, Peers | erkennt eine komplett ausgetauschte Blockchain |
-| `ots/`, `certs/` | Bitcoin-Nachweise, Zufallswerte deiner Zertifikate | nicht geheim, aber nötig zum Prüfen bzw. Widerrufen |
+| `node.json` | gepinnter Genesis-Hash, Einstellungen, Peers (Onion-Adressen **im Klartext**) | erkennt eine komplett ausgetauschte Blockchain. Wer die Datei sieht, sieht, mit welchen Nodes du sprichst. |
+| `ots/` | Bitcoin-Nachweise | nicht geheim, aber nötig zum Prüfen |
+| `notary/` | Salts deiner Notarisierungen | nötig, damit die App Notarisierungen allein über die Datei findet |
+| `certs/` | ab 1.12 nur Titel, Datum und Transaktion deiner Zertifikate (ältere Einträge: vollständige Kopie mit Namen) | nötig zum Widerrufen |
 | `tor/` | Schlüssel deiner `.onion`-Adresse | Dateirechte des Benutzerkontos |
 
 ## Architektur (Kurzfassung)
@@ -187,6 +190,7 @@ Erweitern:
 
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): Angreifer, Schutzziele, **Grenzen der Anonymität**
 - [docs/SECURITY.md](docs/SECURITY.md): Sicherheitsarchitektur, Checkliste, Dependency-Audit, Testkonzept
+- [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md): gepinnte Build-Abhängigkeiten (Tor, Inno Setup, Python-Pakete), Pins anheben, Code-Signing
 
 Kurz: Keine Telemetrie, keine Logs von Anfragen, **keine Verbindung ohne deine ausdrückliche Zustimmung**.
 Ins Internet geht PrivChain nur in diesen Fällen:
@@ -194,7 +198,7 @@ Ins Internet geht PrivChain nur in diesen Fällen:
 | Wofür | Wohin | Wann |
 |---|---|---|
 | Updates | GitHub (api.github.com, github.com), User-Agent `privchain-updater` | automatisch nur, wenn du beim ersten Start zugestimmt hast; sonst nur auf Klick „Jetzt nach Updates suchen“ |
-| Bitcoin-Verankerung | drei OpenTimestamps-Kalender | auf Klick „Mit Bitcoin verankern“ / „Nachweis aktualisieren“, oder wenn eine externe App mit deinem API-Schlüssel `POST /ext/v1/notarize` mit `"bitcoin": true` sendet. Die Kalender sehen deine IP-Adresse. |
+| Bitcoin-Verankerung | drei OpenTimestamps-Kalender | auf Klick „Mit Bitcoin verankern“ / „Nachweis aktualisieren“ / „Alle aktualisieren“, oder wenn eine externe App mit deinem API-Schlüssel `POST /ext/v1/notarize` mit `"bitcoin": true` sendet. Bei eingeschaltetem Netzwerk über Tor (ist Tor nicht bereit: Fehlermeldung, keine direkte Verbindung), sonst direkt: Dann sehen die Kalender deine IP-Adresse. |
 | Bitcoin-Prüfung | blockstream.info und mempool.space | nur auf Klick „Mit Bitcoin prüfen“ |
 | Netzwerk | Tor-Netzwerk (Peers nur als `.onion`) | nur wenn du **Netzwerk aktivieren** einschaltest |
 
@@ -252,9 +256,10 @@ Was ein Backup (automatisch, „Backup“-Knopf oder `privchain backup`) enthäl
 |---|---|---|
 | `chain.db` | ✅ | die Blockchain |
 | `node.wallet`, `user.wallet` | ✅ (verschlüsselt) | deine Schlüssel. Ohne Passwort nutzlos, mit Passwort vollwertig. |
-| `node.json` | ✅ | Genesis-Hash, Einstellungen, Peers |
+| `node.json` | ✅ | Genesis-Hash, Einstellungen, Peers (Onion-Adressen im Klartext) |
 | `ots/` | ✅ | Bitcoin-Nachweise |
-| `certs/` | ✅ | Zufallswerte deiner Zertifikate (zum Widerrufen nötig) |
+| `notary/` | ✅ | Salts deiner Notarisierungen |
+| `certs/` | ✅ | Titel, Datum und Transaktion deiner Zertifikate (zum Widerrufen nötig). **Backups von vor 1.12** enthalten hier vollständige Zertifikate mit Namen, Details und Salt. Lösch alte Backups, die du nicht mehr brauchst. |
 | `tor/` | ❌ | Schlüssel deiner `.onion`-Adresse. Auf einem neuen PC bekommst du eine **neue `.onion`-Adresse**. Teile sie deinen Teilnehmern mit. |
 
 **Wiederherstellen mit der installierten App** (einen „Wiederherstellen“-Knopf gibt es in der App noch nicht):
@@ -284,10 +289,29 @@ die App 1–3 Minuten mit dem Tor-Netzwerk und zeigt dann **deine Adresse** (`�
   **eigene 24 Wiederherstellungswörter**. Aufschreiben! Du erzeugst keine Blöcke: Deine Transaktionen werden an den
   Ersteller geschickt und erst bestätigt, wenn **sein** PC mit PrivChain und eingeschaltetem Netzwerk läuft und er einen
   Block erzeugt.
-- Die App gleicht jede Minute mit allen eingetragenen Peers ab, „Jetzt abgleichen“ sofort.
+- Die App holt jede Minute neue Blöcke von allen eingetragenen Peers, „Jetzt abgleichen“ sofort.
+- **Eigene Transaktionen** gehen einzeln an jeden Peer, jeweils nach einer zufälligen Pause von 5 bis 60 Sekunden und
+  über eine eigene Tor-Verbindung. Bis eine Transaktion beim Ersteller ist, kann es also etwas dauern.
+- **Onion-Adresse nur für den Ersteller:** Teilnehmer veröffentlichen keine eigene Adresse. Wer möchte, dass sich andere
+  Teilnehmer direkt mit ihm verbinden, schaltet unter Netzwerk **„Für andere Teilnehmer erreichbar“** ein. Ausschalten
+  behält die Adresse, beim nächsten Einschalten ist es wieder dieselbe.
+- **Peer-Liste:** Die Onion-Adressen deiner Peers stehen unverschlüsselt in `node.json` und damit in jedem Backup.
+- **„Abweichende Kette“** bei einem Peer heißt: Er hat bei derselben Höhe einen anderen Block als du. Meist wurde beim
+  Ersteller ein Backup zurückgespielt. Die App wechselt nicht selbst, klär mit dem Ersteller, welche Kette gilt.
 - Keine Portfreigabe, kein Server, keine Kosten. Niemand erfährt die IP-Adresse des anderen.
 - Schutz gegen Missbrauch: Blöcke höchstens 4 MiB, höchstens 32 gleichzeitige Verbindungen und 60 fremde
-  Transaktionen pro Minute. Ausstehende Transaktionen, die älter als 24 Stunden sind, verfallen und müssen neu gesendet werden.
+  Transaktionen pro Minute (10 je Tor-Verbindung). Ausstehende Transaktionen, die älter als 24 Stunden sind, verfallen
+  und müssen neu gesendet werden.
+
+### Update auf 1.12 (Reihenfolge)
+1.12 schreibt Transaktionen im Format v2: an die Blockchain gebunden, Zertifikate an den Aussteller-Schlüssel,
+Notarisierungen mit Salt, Überweisungen ohne Wechselgeld-Kennzeichnung. Teilnehmer mit 1.8 bis 1.11 gleichen nur so
+lange ab, bis der erste Block eine Transaktion v2 enthält. Danach sehen sie „Teilnehmer muss aktualisieren“.
+1. **Zuerst den Ersteller aktualisieren.** Ein Ersteller mit 1.11 nimmt keine v2-Transaktionen an. Die Transaktionen
+   aktualisierter Teilnehmer blieben dann ausstehend.
+2. Dann alle Teilnehmer bitten, auf 1.12 zu aktualisieren. Auf der Seite Netzwerk steht bei veralteten Peers
+   „Teilnehmer muss aktualisieren“.
+3. Transaktionen im alten Format v1 bleiben gültig, bestehende Blockchains, PDFs und Zertifikatsdateien auch.
 
 **Ausprobieren mit zwei Nodes auf einem PC** (PowerShell): Starte eine zweite App mit eigenem Datenordner:
 ```powershell
@@ -299,15 +323,24 @@ Im zweiten Fenster „beitreten“ und die `.onion`-Adresse der ersten App eintr
 ## Zertifikate
 
 In der App unter **Zertifikate**:
-- **Ausstellen:** Aussteller, Titel, Empfänger, optional Details → es entstehen `Zertifikat <Titel> - <Empfänger>.json`
-  und `.pdf` in `Dokumente\PrivChain Nachweise`. Beide gibst du dem Empfänger. Danach **Block erzeugen**.
+- **Ausstellen:** Aussteller, Titel, Empfänger, optional Details → es entstehen `Zertifikat <Titel> <Transaktion>.json`
+  und `.pdf` in `Dokumente\PrivChain Nachweise` (`<Transaktion>` = die ersten 8 Zeichen der Transaktions-ID). Beide gibst
+  du dem Empfänger. Danach **Block erzeugen**.
+- **Was die App behält:** nur Titel, Datum und Transaktion (`certs/`). Namen, Details und Salt stehen ausschließlich in
+  den Dateien für den Empfänger. Die App kann das PDF später nicht neu erzeugen.
+- **Lokale Kopie löschen:** in der Liste „Von dir ausgestellt“. Löscht die Dateien dieser Transaktion im Ordner
+  „PrivChain Nachweise“ und kürzt Einträge von vor 1.12 („alte Kopie mit Namen“) auf Titel, Datum und Transaktion. Der
+  Eintrag bleibt in der Liste, Widerrufen geht weiter. Weitergegebene oder verschobene Kopien und alte Backups löscht die
+  App nicht. Das ganze Löschkonzept: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#löschkonzept).
 - **Prüfen:** die `.json`-Datei hineinziehen → ✓ gültig / ✗ widerrufen / ✗ nicht registriert (verändert oder gefälscht).
   Kommandozeile: `privchain cert verify <datei>.json` (Exit 0 gültig, 3 unbekannt, 4 widerrufen).
 - **Widerrufen:** in der Liste „Von dir ausgestellt“. Nur der ursprüngliche Aussteller kann widerrufen, das erzwingt die Blockchain.
 
 Datenschutz und Grenzen:
-- In der Blockchain steht nur `SHA-256(Inhalt + 128-Bit-Zufall)`, signiert mit deinem Aussteller-Schlüssel. Keine Namen,
-  keine Details, und durch den Zufallswert lässt sich auch kein Name durchprobieren.
+- In der Blockchain steht nur `SHA-256(Aussteller-Schlüssel + Inhalt + 128-Bit-Salt)`, signiert mit deinem
+  Aussteller-Schlüssel. Keine Namen, keine Details, und durch den Salt lässt sich auch kein Name durchprobieren. Weil
+  der Aussteller-Schlüssel mitzählt, kann niemand einen kopierten Fingerabdruck vor dir registrieren.
+- Zertifikatsdateien ab 1.12 (`"version": 2`) prüft nur PrivChain 1.12 oder neuer.
 - Der Aussteller-Schlüssel ist für alle Zertifikate derselbe, so lassen sie sich dir zuordnen. Der Ausstellername ist
   eine Selbstangabe, verlässlich ist die **Aussteller-Adresse**, wenn man sie aus vertrauenswürdiger Quelle kennt.
 - Prüfen kann nur, wer Zugriff auf diese Blockchain hat. Ohne Netzwerk bist das nur du (bzw. wer eine Kopie deiner Blockchain bekommt).
@@ -326,11 +359,15 @@ Risiken: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#api-schlüssel-für-externe
 | Anfrage | Body | Antwort |
 |---|---|---|
 | `GET /ext/v1/status` | – | `{version, height, genesis, wallet_ready, node_ready, auto_blocks}` |
-| `POST /ext/v1/cert/issue` | `{title, holder, details?, issuer_name?}` | `{tx, doc}` (keine Dateien in „Nachweise“) |
+| `POST /ext/v1/cert/issue` | `{title, holder, details?, issuer_name?}` | `{tx, doc}` (keine Dateien in „Nachweise“). Ab 1.12 hat `doc` zusätzlich `"version": 2` und `issuer_public_key`. |
 | `POST /ext/v1/cert/revoke` | `{tx}` | `{id}` |
-| `POST /ext/v1/cert/verify` | `{doc}` | wie `privchain cert verify` (`status`: valid/revoked/unknown) |
-| `POST /ext/v1/notarize` | `{sha256, bitcoin?}` | `{id, bitcoin?: {state: pending/error, …}}` |
-| `GET /ext/v1/notary/<sha256>` | – | `{found, confirmed, height, time, tx, bitcoin}` |
+| `POST /ext/v1/cert/verify` | `{doc}` | wie `privchain cert verify` (`status`: valid/revoked/unknown), Zertifikate v1 und v2 |
+| `POST /ext/v1/notarize` | `{sha256, bitcoin?}` | `{id, salt, proof, bitcoin?: {state: pending/error, …}}` |
+| `GET /ext/v1/notary/<sha256>[?salt=<hex32>]` | – | `{found, confirmed, height, time, tx, bitcoin}` |
+
+1.12 hat die Schnittstelle nur erweitert, Pfade, Fehlercodes und bestehende Felder sind gleich. `salt` und `proof`
+(Nachweis-JSON) muss eine externe App nur speichern, wenn Dritte die Notarisierung auf einem **anderen** Node prüfen
+sollen. Auf diesem PC findet `/ext/v1/notary/<sha256>` die Notarisierung auch ohne Salt.
 
 Neue Einträge zählen erst nach dem nächsten Block. Dafür gibt es **automatische Blöcke** (Einstellung `auto_blocks`):
 jede Minute ein Block, wenn Transaktionen ausstehen, dieser PC der Ersteller ist und das Node-Passwort gemerkt ist.
@@ -348,9 +385,12 @@ Danach wie immer **Block erzeugen**. So funktioniert es:
 - **Feste Menge:** Die Gesamtmenge wird beim Erstellen festgelegt und kann nie erhöht werden, auch nicht vom Ersteller.
 - **Kontostände:** Jede Adresse hat ein Guthaben. Die Blockchain berechnet es aus allen Blöcken neu und lehnt jede Überweisung
   ohne Deckung ab, auch wenn ein Block korrekt signiert ist.
-- **Wechselgeld:** Beim Senden geht der Rest des Guthabens der Absenderadresse auf eine **neue eigene Adresse**. Die alte
-  Adresse ist danach leer und wird nie wieder benutzt. Für Zahlungen an dich erzeugst du jedes Mal eine neue Empfangsadresse.
-- **Mehrere Adressen:** Reicht keine einzelne Adresse, zahlt die Wallet aus mehreren (größte zuerst), eine Überweisung je Adresse.
+- **Rest:** Jede genutzte Absenderadresse wird ganz ausgegeben, der Rest geht an eine **neue eigene Adresse**. In der
+  Blockchain sieht er aus wie eine normale Zahlung (keine Wechselgeld-Kennzeichnung, Ausgänge in Zufallsreihenfolge).
+  Die alten Adressen sind danach leer und werden nie wieder benutzt. Für Zahlungen an dich erzeugst du jedes Mal eine
+  neue Empfangsadresse.
+- **Mehrere Adressen:** Reicht keine einzelne Adresse, zahlt die Wallet aus mehreren (größte zuerst, bis zu 8 in einer
+  Überweisung). **Grenze:** Wer die Blockchain sieht, erkennt, dass alle Absenderadressen einer Überweisung dir gehören.
 - **Grenzen:** nur ganze Einheiten. Kontostände sind öffentlich in der Blockchain, Beträge nicht verschlüsselt. Solange nur dein
   Node existiert, bestimmst du allein, was gilt.
 
@@ -404,5 +444,5 @@ Danach wie immer **Block erzeugen**. So funktioniert es:
 | 4 API | ✅ Lese-API. Schreib-API für die Desktop-App (Sitzungs-Token, ein Vorgang gleichzeitig). API-Schlüssel für externe Apps (1.10, nur Loopback) |
 | Desktop-App + Updates | ✅ Windows-Installer, eigenes Fenster, signierte Opt-in-Updates über GitHub Releases |
 | 5 Netzwerk | ✅ Tor-Onion-Services (1.8), Beitreten, Abgleich, Weiterleitung von Transaktionen. Offen: mehrere Authorities |
-| 6 Privacy | ✅ Tor-Transport (1.8). Offen: Confidential Transactions, ZK-Proofs |
+| 6 Privacy | ✅ Tor-Transport (1.8). Einzelversand mit Zufallspausen, Onion nur für Ersteller, Notarisierung mit Salt, Zertifikate ohne lokale Namen (1.12). Offen: Confidential Transactions, ZK-Proofs |
 | 7 Token, Zertifikate, Smart Contracts, Plugins | ✅ Token (1.5), Zertifikate (1.7). ⏳ Smart Contracts, Plugins nicht implementiert |

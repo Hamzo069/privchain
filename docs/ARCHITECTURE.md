@@ -6,8 +6,9 @@
    können hinzukommen, alte Daten bleiben lesbar.
 3. **Deterministische Serialisierung.** Hashes und Signaturen werden über kanonisches JSON gebildet
    (sortierte Schlüssel, keine Leerzeichen, UTF-8, **keine Floats**). Gleiche Daten ergeben immer gleiche Bytes.
-4. **Domain Separation.** Jeder Hash und jede Signatur hat einen Präfix (`privchain/tx/v1`,
-   `privchain/block/v1`, Merkle-Blatt 0x00, Knoten 0x01). So kann eine Signatur nie in einem anderen Kontext gelten.
+4. **Domain Separation.** Jeder Hash und jede Signatur hat einen Präfix (`privchain/tx/v1`, `privchain/tx/v2`,
+   `privchain/block/v1`, `privchain/cert/v2`, `privchain/notary/v2`, Merkle-Blatt 0x00, Knoten 0x01). So kann eine
+   Signatur nie in einem anderen Kontext gelten.
 5. **Nur echte Erweiterungspunkte.** Dazu gehören die Transaktionstyp-Registry, das Consensus-Interface,
    der Storage-Vertrag, Migrationen und das `extra`-Feld im Header. Kein spekulativer Code für spätere Phasen.
 
@@ -25,6 +26,21 @@
 - `nonce` macht identische Inhalte zu verschiedenen Transaktionen und verhindert Replay (doppelte IDs werden abgelehnt).
 - Zeitstempel nur in Sekunden. Millisekunden würden ein zusätzliches Fingerprinting-Signal liefern.
 - Strenge Validierung: exakter Feldsatz, Hex-Längen, Größenlimit 16 KiB, Text ≤ 4096 Zeichen, KDF-Parameter begrenzt.
+
+### Transaktion v2 (ab 1.12)
+```json
+{ "version": 2, "chain": "<Genesis-Hash>", "type": "transfer", "timestamp": …, "nonce": …, "sender": …,
+  "payload": {…}, "signature": …, "id": …, "cosigners": [{"pub": …, "sig": …}] }
+```
+- `id = SHA-256("privchain/tx/v2" ‖ canonical({version, chain, type, timestamp, nonce, sender, payload}))`. Signatur und
+  alle Mit-Signaturen gehen über dieselben Bytes, `signature` und `cosigners` gehören nicht zur ID.
+- `chain` bindet die Transaktion an eine Blockchain. `tx.validate` bleibt zustandslos. Den Vergleich mit dem
+  Genesis-Hash machen `validate_block` und `Blockchain.submit` („Transaktion gehört zu einer anderen Blockchain.“).
+- `cosigners` nur bei `transfer` mit mehr als einer Absender-Adresse: 1–7 Einträge, nach `pub` sortiert, ohne `sender`.
+- Neue Transaktionen erzeugt die Software immer als v2 (`tx.create(..., chain=Blockchain.chain_id)`). v1 bleibt gültig,
+  weil Teilnehmer mit 1.8–1.11 sie weiter schicken. Eine Blockchain darf v1- und v2-Transaktionen mischen, das
+  Blockformat bleibt Version 1.
+- Verschlüsselte `data`-Payloads v2 müssen genau die Standard-KDF-Parameter haben (Argon2id t=3, m=64 MiB, p=4).
 
 ### Block
 ```json
@@ -59,7 +75,8 @@ Genesis-Hash mit dem in `node.json` gepinnten Wert.
 | `ledger.py` | Kontostände und Zertifikatsstatus, berechnet durch Nachspielen aller Blöcke | Regel je Transaktionstyp |
 | `tokens.py` | Token-Operationen der Wallet, gemeinsam für App und CLI | – |
 | `certs.py` | Zertifikate ausstellen, prüfen, widerrufen | – |
-| `anchor.py` | optionale Bitcoin-Verankerung über OpenTimestamps | – |
+| `anchor.py` | optionale Bitcoin-Verankerung über OpenTimestamps, bei eingeschaltetem Netzwerk über Tor (`TorCalendar`), „Alle aktualisieren“ einzeln mit 10–60 s Pause (`refresh_all`) | – |
+| `notary.py` | Notarisierung v2 mit Salt: erzeugen, lokale Salt-Ablage `notary/<datei-hash>.json`, Suche mit bekannten oder angegebenen Salts, Nachweis-JSON (`privchain-notary-proof`) | – |
 | `report.py` | einseitiger PDF-Nachweis ohne zusätzliche Abhängigkeiten | – |
 | `explorer.py`, `static/` | lokale Lese-API und Web-UI, Schreib-API der Desktop-App | – |
 | `extapi.py` | API für externe Apps, nur auf 127.0.0.1, geschützt durch API-Schlüssel | – |
@@ -71,10 +88,10 @@ Genesis-Hash mit dem in `node.json` gepinnten Wert.
 | Typ | Payload | Zweck |
 |---|---|---|
 | `data` | `{"text": …}` oder `{"sealed": …}` | freie Daten, optional verschlüsselt |
-| `notary` | `{"sha256": <64 hex>}` | Existenznachweis einer Datei. Bewusst ohne Name und Größe. |
+| `notary` | v1 `{"sha256": <64 hex>}`, v2 `{"commit": <64 hex>}` | Existenznachweis einer Datei. Bewusst ohne Name und Größe. v2: `commit = SHA-256("privchain/notary/v2" ‖ Salt(16 Byte) ‖ Datei-Hash)` |
 | `token_create` | `{"symbol", "name", "supply", "to"}` | Token mit fester Menge, alles an `to` |
-| `transfer` | `{"token", "to", "amount"[, "change"]}` | Überweisung vom Signierer. Mit `change` wandert der Rest auf eine neue Adresse. |
-| `cert_issue` | `{"digest": <64 hex>}` | Zertifikat registrieren (nur Fingerabdruck mit Zufallswert) |
+| `transfer` | v1 `{"token", "to", "amount"[, "change"]}`, v2 `{"token", "inputs": [pc1…], "outputs": [{"to", "amount"}]}` | v1: Überweisung vom Signierer, mit `change` wandert der Rest auf eine neue Adresse. v2: 1–8 Eingänge, 1–8 Ausgänge, jeweils ohne Doppel und in Zufallsreihenfolge. Signierer = Eingänge (exakt). Jeder Eingang wird ganz ausgegeben (Summe der Ausgänge = Summe der Guthaben), kein Ausgang an einen Eingang. |
+| `cert_issue` | `{"digest": <64 hex>}` | Zertifikat registrieren (nur Fingerabdruck mit Salt). v2: `SHA-256("privchain/cert/v2" ‖ Aussteller-Schlüssel ‖ canonical(Inhalt))`, im Ledger je (Fingerabdruck, Aussteller-Adresse) |
 | `cert_revoke` | `{"cert": <tx id>}` | Widerruf, nur durch denselben Aussteller-Schlüssel |
 
 ### Zustand (Ledger)
@@ -105,11 +122,18 @@ Multi-Authority-PoA mit Rotation, danach BFT (z. B. Tendermint-artig). PoS ergib
 |---|---|
 | `p2p.py` | Protokoll (HTTP/1.1 + JSON: `/p2p/info`, `/p2p/blocks?from=N`, `POST /p2p/tx`), Server, SOCKS5-Client, `sync`, `join` |
 | `tor.py` | eigener Tor-Prozess: SOCKS-Port für ausgehende Verbindungen, Onion-Service (Port 7777 → lokaler P2P-Server) |
-| `network.py` | Lebenszyklus in der App, Abgleich mit allen Peers jede Minute |
+| `network.py` | Lebenszyklus in der App, Abgleich (nur Abholen) mit allen Peers jede Minute, Onion-Service nur für Ersteller oder `publish_onion`, SOCKS-Port für OpenTimestamps |
+| `relay.py` | eigene ausstehende Transaktionen einzeln an jeden Peer: 5–60 s Zufallspause vor jedem Versand, eigene SOCKS-Zugangsdaten (eigener Tor-Circuit) pro Versand, kein v2 an Peers mit Protokoll 1 (`outdated`), Ende nach Annahme oder 4xx außer 429 |
 
-Ablauf eines Abgleichs: `info` → Genesis mit dem gepinnten Hash vergleichen → fehlende Blöcke in Paketen zu 50 holen →
-jeder Block über `Blockchain.accept_block`, also exakt dieselbe `validate_block`-Prüfung wie lokal (inkl. Ledger) →
-eigene ausstehende Transaktionen an den Peer senden. Netzwerk-I/O läuft ohne die Schreibsperre, nur das Anhängen hält sie.
+Ablauf eines Abgleichs: `info` → Genesis mit dem gepinnten Hash vergleichen → bei gleicher Höhe den Tip vergleichen →
+fehlende Blöcke in Paketen zu 50 holen → jeder Block über `Blockchain.accept_block`, also exakt dieselbe
+`validate_block`-Prüfung wie lokal (inkl. Ledger). Eigene Transaktionen schickt nicht der Abgleich, sondern `relay.py`.
+Netzwerk-I/O läuft ohne die Schreibsperre, nur das Anhängen hält sie.
+
+Protokoll 2 (ab 1.12): `/p2p/info` liefert `{genesis, height, tip, protocol: 2}` ohne App-Version, Antworten haben
+keinen `Date`- und `Server`-Header, Clients senden `X-PrivChain-Protocol: 2`. Fehlt `protocol`, gilt der Peer als
+Protokoll 1 (1.8–1.11). Ein Client mit Protokoll 1 bekommt 426 „Teilnehmer muss aktualisieren“, sobald ein Blockpaket
+eine Transaktion v2 enthält. Pakete nur mit v1 bekommt er weiter.
 Es gibt keinen zentralen Server, Peers werden manuell eingetragen.
 
 Regeln beim Abgleich:
@@ -118,12 +142,14 @@ Regeln beim Abgleich:
 - Jeder Fehler beim Parsen oder Prüfen von Peer-Daten (auch `RecursionError`, Floats, falsche Typen) wird zu `PeerError`.
   `Network.sync_all` fängt jede Ausnahme pro Peer und vermerkt sie beim Peer, die Hintergrundschleife läuft weiter.
 - Grenzen: Block ≤ 4 MiB (`MAX_BLOCK_BYTES`, kanonisches JSON, `produce_block` hört vorher auf), Antwort von
-  `/p2p/blocks` ≤ 8 MiB (mindestens ein Block), `/p2p/tx` höchstens 60 Transaktionen pro Minute insgesamt (sonst 429),
+  `/p2p/blocks` ≤ 8 MiB (mindestens ein Block), `/p2p/tx` höchstens 60 Transaktionen pro Minute insgesamt und 10 je
+  Tor-Circuit (sonst 429; die Circuit-ID kommt über `HiddenServiceExportCircuitID haproxy` als PROXY-Zeile),
   Mempool-Einträge älter als 24 h werden verworfen.
 - P2P-Server: Host-Header muss die eigene Onion-Adresse (ohne Port oder `:7777`) oder `127.0.0.1:<port>` sein (sonst 403),
   Socket-Timeout 30 s, höchstens 32 gleichzeitige Verbindungen (sonst 503).
 
 Forks: Bei nur einer Authority gibt es keine, solange der Ersteller nicht zwei verschiedene Blöcke gleicher Höhe
-signiert. Tut er es doch, bleibt jeder Node bei dem Block, den er zuerst angenommen hat. Der abweichende Block des
-Peers scheitert an `prev_hash` und der Abgleich endet mit `PeerError`. Eine eigene Fork-Erkennung oder -Auflösung
-gibt es nicht. Der Fehler erscheint nur als Abgleichsfehler beim Peer.
+signiert (z. B. nach dem Zurückspielen eines Backups). Tut er es doch, bleibt jeder Node bei dem Block, den er zuerst
+angenommen hat. Seit 1.12 erkennt `sync()` das: gleiche oder niedrigere Höhe mit anderem Tip, oder ein erster
+geholter Block, dessen `prev_hash` nicht der eigene Tip ist, ergibt `ForkConflict` („Abweichende Kette …“). Der Peer
+wird mit `conflict: true` markiert. Eine automatische Auflösung gibt es nicht.

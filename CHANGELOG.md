@@ -3,6 +3,69 @@
 Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur, wenn du es erlaubt hast
 (siehe [README](README.md#automatische-updates)).
 
+## 1.12.0 – Datenschutz und Protokoll-Sicherheit
+
+**Nach dem Update**
+- **Ersteller zuerst.** Aktualisiere den PC des Erstellers vor den Teilnehmern. Sobald ein Block eine Transaktion im neuen
+  Format v2 enthält, gleichen Teilnehmer mit 1.8 bis 1.11 nicht mehr ab und sehen „Teilnehmer muss aktualisieren“.
+  Sag allen Teilnehmern, dass sie auf 1.12 aktualisieren sollen.
+- **Alte Zertifikatskopien löschen.** Unter **Zertifikate** sind Zertifikate von vor 1.12 als „alte Kopie mit Namen“
+  markiert. Wenn der Empfänger seine Dateien hat, wähl „Lokale Kopie löschen“.
+- **Alte Backups enthalten Namen.** Backups von vor 1.12 enthalten die vollständigen Zertifikatskopien (Namen, Details,
+  Salt) weiter. Automatische Backups verschwinden nach 10 Läufen. Manuelle Backups, die du nicht mehr brauchst, löschst du
+  selbst.
+- **Nachweise mit Salt weitergeben.** Neue Notarisierungen kann ein Dritter nur mit Datei **und** Salt prüfen. Gib den
+  Nachweis (PDF oder `… - Nachweis.json`) mit.
+- **CIVITAS und andere externe Apps** laufen unverändert weiter. `/ext/v1` hat nur zusätzliche Felder bekommen.
+
+**Transaktionsformat v2**
+- Jede neue Transaktion nennt die Blockchain, für die sie signiert ist (Genesis-Hash). Auf einer anderen
+  PrivChain-Blockchain ist sie ungültig und lässt sich dort nicht wiederholen.
+- Zertifikate: Der Fingerabdruck enthält jetzt den Schlüssel des Ausstellers. Wer einen fremden Fingerabdruck kopiert
+  und schneller in einen Block bringt, blockiert damit nicht mehr das echte Zertifikat.
+- Notarisierung mit Salt: In der Blockchain steht nur `SHA-256(Domäne ‖ Salt ‖ Datei-Hash)` mit 128 Bit Zufall. Wer
+  ein bekanntes Formular hat, kann nicht mehr nachsehen, ob du es notarisiert hast. Auf diesem PC findet die App die
+  Notarisierung weiter allein über die Datei (Salts liegen in `notary/` und im Backup). Auf anderen Nodes braucht die
+  Prüfung den Salt: App-Feld „Salt aus dem Nachweis“ oder „Nachweis.json laden“, Kommandozeile `privchain verify --salt`.
+- Token-Überweisungen haben mehrere Absender- und Empfänger-Adressen in zufälliger Reihenfolge. Jede Absender-Adresse
+  wird ganz ausgegeben, der Rest ist eine normale Ausgabe ohne Kennzeichnung als Wechselgeld. Mehrere Absender-Adressen
+  in einer Überweisung bleiben als zusammengehörig erkennbar, wie vorher die gleichzeitigen Einzelüberweisungen.
+- Transaktionen im alten Format v1 bleiben gültig. Bestehende Blockchains, PDFs und Zertifikatsdateien lassen sich
+  weiter prüfen.
+
+**Netzwerk**
+- Eigene Transaktionen gehen einzeln an jeden Peer, nach einer zufälligen Pause von 5 bis 60 Sekunden und jeweils über
+  eine eigene Tor-Verbindung. Ein abgelehnter Versand wird nicht wiederholt.
+- Nur der Ersteller veröffentlicht eine Onion-Adresse. Teilnehmer können sie unter **Netzwerk** einschalten („Für andere
+  Teilnehmer erreichbar“), das braucht man nur, wenn sich andere Teilnehmer direkt verbinden sollen.
+- Bitcoin-Verankerung läuft bei eingeschaltetem Netzwerk über Tor. Ist Tor noch nicht bereit, gibt es eine Fehlermeldung
+  statt einer direkten Verbindung. „Alle aktualisieren“ läuft im Hintergrund, ein Nachweis nach dem anderen mit 10 bis
+  60 Sekunden Pause. `privchain anchor-update` verweigert bei eingeschaltetem Netzwerk.
+- Peers verraten keine App-Version und keine Uhrzeit mehr (`/p2p/info` ohne Version, Antworten ohne `Date`/`Server`).
+  Neu ist eine Protokollnummer (2).
+- Höchstens 10 fremde Transaktionen pro Minute je Tor-Verbindung, zusätzlich zur Obergrenze von 60 insgesamt.
+- Haben Peer und eigener Node bei derselben Höhe verschiedene Blöcke, zeigt die Seite **Netzwerk** „Abweichende Kette“
+  statt eines allgemeinen Fehlers. Die App wechselt die Kette nicht selbst.
+
+**Zertifikate**
+- Die App speichert von neuen Zertifikaten nur Titel, Datum, Transaktion und Fingerabdruck (`data/certs/`), keine
+  Namen, keine Details, keinen Salt. Das vollständige Zertifikat steht nur in den Dateien für den Empfänger. Ihre Namen
+  enthalten keinen Empfängernamen mehr: `Zertifikat <Titel> <Transaktion>.json` und `.pdf`.
+- Neu: „Lokale Kopie löschen“. Löscht die Zertifikatsdateien dieser Transaktion im Ordner „PrivChain Nachweise“ und kürzt
+  alte Kopien. Der Eintrag in der Liste bleibt, Widerrufen geht weiter.
+
+**Oberfläche und Kommandozeile**
+- Die Fußzeile zeigt den echten Netzwerkstatus, z. B. „Netzwerk aus · Daten nur auf diesem PC“ oder „Netzwerk an (Tor) ·
+  Blockchain wird mit 2 Peers geteilt“. `privchain status` zeigt Netzwerk, Anzahl der Peers und ob eine Onion-Adresse
+  veröffentlicht wird.
+- Beim Erstellen eines Tokens steht der Hinweis, dass Name und Kürzel für immer lesbar in der Blockchain stehen.
+
+**Sicherheit**
+- Verschlüsselte Inhalte aus der Blockchain werden nur mit den Standard-Parametern (Argon2id t=3, 64 MiB, p=4)
+  entschlüsselt. Präparierte Parameter können keinen Speicher mehr belegen.
+- Release-Build: Tor Expert Bundle und Inno Setup mit fester Version und SHA-256, CI-Abhängigkeiten mit Hashes. Details in
+  [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md).
+
 ## 1.11.0 – Neues Design und überarbeitete Texte
 
 **Design**

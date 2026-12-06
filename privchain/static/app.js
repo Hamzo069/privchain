@@ -14,7 +14,15 @@ if (!APP) document.querySelectorAll("#appnav .w").forEach((a) => (a.hidden = tru
 if (APP) {
   document.querySelector('#appnav a[href="#/tokens"]').lastChild.textContent = "Wallet";
   document.getElementById("brand-sub").hidden = true;
-  document.getElementById("foot").textContent = "Lokal · Ohne Tor-Netzwerk bleiben die Daten auf diesem PC · Updates nur mit Zustimmung";
+}
+// Footer: the real network state from /api/status (refreshed on every page change).
+function setFoot(n) {
+  const peers = n.peers === 1 ? "1 Peer" : n.peers + " Peers";
+  document.getElementById("foot").textContent = (n.mode === "local-only" ? "Netzwerk aus · Daten nur auf diesem PC"
+    : n.mode === "local-test" ? "Test-Netzwerk ohne Tor (nur dieser PC) · " + peers
+    : n.state === "ready" ? "Netzwerk an (Tor) · Blockchain wird mit " + peers + " geteilt"
+    : n.state === "error" ? "Netzwerk an (Tor) · Fehler, siehe Seite Netzwerk"
+    : "Netzwerk an (Tor) · verbinde …") + " · Updates nur mit Zustimmung";
 }
 
 // Narrow windows: the sidebar opens as a menu from the top bar (Esc closes, focus returns to the button).
@@ -363,8 +371,9 @@ function walletParts(intro, chainTokens) {
       const r = await post("token/send", { symbol: v.symbol.trim().toUpperCase(), to: v.to.trim(), amount: toInt(v.amount),
         wallet_password: v.wallet_password });
       clearPasswords(f);
-      return el("span", {}, r.ids.length + " Überweisung(en) ausstehend bis zum nächsten Block. Der Rest deines Guthabens " +
-        "geht dabei auf eine neue eigene Adresse (Wechselgeld). · ", link("#/new-block", "Block erzeugen"));
+      return el("span", {}, r.ids.length + " Überweisung(en) ausstehend bis zum nächsten Block. Die genutzten Adressen werden ganz " +
+        "ausgegeben, der Rest geht an eine neue eigene Adresse. In der Blockchain sieht er aus wie eine normale Zahlung. · ",
+        link("#/new-block", "Block erzeugen"));
     }));
   sendPanel.querySelector("[data-field=to]").after(scanner(sendPanel.querySelector("[name=to]")));
   sendPanel.addEventListener("panelclose", () => stopScan());
@@ -406,6 +415,7 @@ function walletParts(intro, chainTokens) {
     el("details", {}, el("summary", {}, "Neuen Token erstellen"),
       el("p", {}, "Die Gesamtmenge wird einmalig festgelegt und landet komplett bei dir. Danach kann niemand mehr davon erzeugen, " +
         "auch du nicht."),
+      msg("warn", "Keine persönlichen Daten – Name und Kürzel stehen für immer lesbar in der Blockchain."),
       form([
         { name: "symbol", type: "text", label: "Kürzel (2–8 Zeichen, A–Z und 0–9, z. B. PUNKT)", required: true },
         { name: "name", type: "text", label: "Name (z. B. Vereinspunkte)", required: true },
@@ -675,20 +685,24 @@ async function certsPage() {
   const issued = (await post("cert/issued")).certs;
   const list = el("table", {}, thead("Titel", "Für", "Datum", "Status", ""));
   for (const c of issued) {
-    const cell = el("td");
+    const cell = el("td"), rv = el("div");
+    cell.append(rv);
     if (c.status === "valid") {
       const out = el("div");
       const btn = el("button", { class: "danger", "aria-label": `Zertifikat „${c.title}“ widerrufen` }, "Widerrufen");
       btn.addEventListener("click", () => {
-        cell.replaceChildren(form([pw], "Endgültig widerrufen", async (v) => {
+        rv.replaceChildren(form([pw], "Endgültig widerrufen", async (v) => {
           await post("cert/revoke", { tx: c.tx, wallet_password: v.wallet_password });
           return el("span", {}, "Widerruf kommt in den nächsten Block. · ", link("#/new-block", "Block erzeugen"));
         }, "danger"), out);
-        cell.querySelector("input").focus();
+        rv.querySelector("input").focus();
       });
-      cell.append(btn);
+      rv.append(btn);
     }
-    list.append(el("tr", {}, el("td", {}, c.title), el("td", {}, c.holder), el("td", {}, c.issued),
+    const holder = el("td", {}, c.holder || "–");
+    if (c.legacy_plaintext) holder.append(" ", el("span", { class: "pill warn" }, "alte Kopie mit Namen"));
+    cell.append(deleteLocal(c, holder));
+    list.append(el("tr", {}, el("td", {}, c.title), holder, el("td", {}, c.issued),
       el("td", {}, el("span", { class: "pill " + { valid: "ok", revoked: "bad", unknown: "warn" }[c.status] },
         { valid: "gültig", revoked: "widerrufen", unknown: "ausstehend" }[c.status])), cell));
   }
@@ -710,12 +724,42 @@ async function certsPage() {
       clearPasswords(f);
       const out = el("div");
       return el("div", {}, el("p", {}, "Ausgestellt. Gib dem Empfänger beide Dateien: " + r.paths.join(" · ")),
+        el("p", { class: "hint" }, "Nur diese Dateien enthalten Namen, Details und Salt. Die App behält davon nur Titel, Datum und Transaktion. " +
+          "Wenn der Empfänger sie hat, lösch sie hier mit „Lokale Kopie löschen“."),
         el("div", { class: "actions" }, link("#/new-block", "Block erzeugen"),
           actionButton("Ordner öffnen", false, out, () => post("anchor/open-folder"))), out);
     }),
     el("h2", {}, "Von dir ausgestellt"),
     issued.length ? el("div", { class: "wrap" }, list) : el("p", {}, "Noch keine Zertifikate ausgestellt."),
+    issued.some((c) => c.legacy_plaintext) ? el("p", { class: "hint" }, "„Alte Kopie mit Namen“: Vor Version 1.12 hat die App jedes Zertifikat " +
+      "vollständig gespeichert, mit Namen, Details und Salt. „Lokale Kopie löschen“ kürzt es auf Titel, Datum und Transaktion. " +
+      "Backups von vor 1.12 enthalten die vollständige Kopie weiter. Lösch alte Backups, die du nicht mehr brauchst.") : "",
   );
+}
+
+// "Lokale Kopie löschen": two steps (button, then a confirmation naming the consequence). The list entry stays.
+function deleteLocal(c, holderCell) {
+  const box = el("div"), out = el("div", { "aria-live": "polite" });
+  const start = el("button", { type: "button", "aria-label": `Lokale Kopie von „${c.title}“ löschen` }, "Lokale Kopie löschen");
+  const confirm = el("div", { class: "panel", hidden: "" },
+    el("p", {}, "Löscht die Zertifikatsdateien (.json und .pdf) dieser Transaktion im Ordner „PrivChain Nachweise“" +
+      (c.legacy_plaintext ? " und kürzt die alte Kopie auf Titel, Datum und Transaktion" : "") + ". " +
+      "Danach kann diese App das Zertifikat nicht mehr erneut an den Empfänger geben. Prüfen mit der Datei des Empfängers und " +
+      "Widerrufen bleiben möglich. Weitergegebene oder verschobene Kopien und alte Backups löscht die App nicht."),
+    el("div", { class: "form-actions" }));
+  const cancel = el("button", { type: "button" }, "Abbrechen");
+  const ok = actionButton("Endgültig löschen", "danger", out, async () => {
+    const r = await post("cert/delete-local", { tx: c.tx });
+    confirm.hidden = true; start.hidden = true;
+    holderCell.replaceChildren("–");
+    out.replaceChildren(msg(true, r.deleted.length ? "Gelöscht: " + r.deleted.join(" · ")
+      : r.reduced ? "Alte Kopie gekürzt. Im Ordner lagen keine Dateien zu diesem Zertifikat." : "Keine Dateien zu diesem Zertifikat gefunden."));
+  });
+  confirm.lastChild.append(cancel, ok);
+  start.addEventListener("click", () => { confirm.hidden = false; start.hidden = true; cancel.focus(); });
+  cancel.addEventListener("click", () => { confirm.hidden = true; start.hidden = false; start.focus(); });
+  box.append(start, confirm, out);
+  return box;
 }
 
 // --- Network --------------------------------------------------------------------------------
@@ -723,6 +767,7 @@ let netTimer = null;
 async function networkPage() {
   clearTimeout(netTimer);
   const st = await post("net/status");
+  api("status").then((s) => s.network && setFoot(s.network)).catch(() => {});
   const toggle = el("input", { type: "checkbox", role: "switch" });
   toggle.checked = st.enabled;
   const out = el("div", { class: "out", "aria-live": "polite" });
@@ -734,10 +779,14 @@ async function networkPage() {
   const state = { off: "aus", starting: "verbinde mit dem Tor-Netzwerk … (1–3 Minuten)", ready: "verbunden", error: "Fehler" }[st.state] || st.state;
   const peers = el("table", {}, thead("Peer", "Letzter Abgleich", ""));
   for (const p of st.peers) {
-    const info = p.time === undefined ? "noch nicht" : p.ok
-      ? time(p.time) + " · Höhe " + p.peer_height + " · " + p.received + " Blöcke empfangen, " + p.sent + " Transaktionen gesendet"
-      : time(p.time) + " · Fehler: " + p.error;
-    peers.append(el("tr", {}, el("td", {}, el("span", { class: "mono", title: p.address }, short(p.address))), el("td", {}, info),
+    const info = el("td", {}, p.time === undefined ? "noch nicht" : p.ok
+      ? time(p.time) + " · Höhe " + p.peer_height + " · " + p.received + " Blöcke empfangen, " + p.sent + (p.sent === 1 ? " Transaktion" : " Transaktionen") + " gesendet"
+      : time(p.time) + (p.conflict ? "" : " · Fehler: " + p.error));
+    if (p.conflict) info.append(msg(false, p.error + " Die App wechselt nicht automatisch. Meist steckt ein zurückgespieltes Backup oder " +
+      "ein zweiter Ersteller-Schlüssel dahinter. Prüf, welche Kette die richtige ist, bevor du weiter abgleichst."));
+    else if (p.outdated) info.append(msg("warn", "Teilnehmer muss aktualisieren (PrivChain 1.12). Deine neuen Transaktionen gehen erst an diesen Node, " +
+      "wenn er aktualisiert hat."));
+    peers.append(el("tr", {}, el("td", {}, el("span", { class: "mono", title: p.address }, short(p.address))), info,
       el("td", {}, actionButton("Entfernen", "danger", out, async () => { await post("net/peer", { remove: p.address }); networkPage(); }))));
   }
   const parts = [
@@ -746,13 +795,27 @@ async function networkPage() {
       : "Du bist Teilnehmer: Du erhältst die Blöcke des Erstellers und schickst ihm deine Transaktionen."),
     el("label", { class: "row switch" }, toggle, "Netzwerk aktivieren (über Tor)"),
     el("p", { class: "hint" }, "Verbindungen laufen ausschließlich über Tor: verschlüsselt, ohne dass jemand deine IP-Adresse erfährt, ohne Router-Einstellungen. " +
-      "Jeder empfangene Block wird vollständig geprüft. Ausgeschaltet verbindet sich die App mit keinem anderen Node. Update-Suche und Bitcoin-Verankerung verbinden sich davon unabhängig direkt, nicht über Tor."),
+      "Jeder empfangene Block wird vollständig geprüft. Ausgeschaltet verbindet sich die App mit keinem anderen Node. " +
+      "Deine Transaktionen gehen einzeln, mit zufälligen Pausen und über getrennte Tor-Verbindungen raus. " +
+      "Bitcoin-Verankerung läuft bei eingeschaltetem Netzwerk über Tor, sonst direkt. Die Update-Suche verbindet sich immer direkt."),
     out,
   ];
+  if (!st.authority) { // participants: onion service only on request (opt-in)
+    const pub = el("input", { type: "checkbox", role: "switch" });
+    pub.checked = st.publish_onion;
+    pub.addEventListener("change", async () => {
+      pub.disabled = true;
+      try { await post("net/enable", { enabled: st.enabled, publish_onion: pub.checked }); await networkPage(); }
+      catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); pub.disabled = false; }
+    });
+    parts.splice(3, 0, el("label", { class: "row switch" }, pub, "Für andere Teilnehmer erreichbar (eigene Onion-Adresse)"),
+      el("p", { class: "hint" }, "Brauchst du nur, wenn andere Teilnehmer sich direkt mit dir verbinden sollen. Für den Abgleich mit dem Ersteller " +
+        "ist es nicht nötig. Ausgeschaltet bist du über Tor für niemanden erreichbar. Beim erneuten Einschalten bekommst du dieselbe Adresse wieder."));
+  }
   if (st.enabled) {
     parts.push(kv([
       ["Status", el("span", { "aria-live": "polite" }, st.state === "error" ? "Fehler: " + st.error : state)],
-      ["Deine Onion-Adresse", st.onion ? hashText(st.onion) : "–"],
+      ["Deine Onion-Adresse", st.onion ? hashText(st.onion) : st.publish_onion ? "–" : "keine (nicht veröffentlicht)"],
       ["Test-Adresse (nur dieser PC)", st.local_address ? hashText(st.local_address) : "–"],
     ]));
     parts.push(el("h2", {}, "Peers"), st.peers.length ? el("div", { class: "wrap" }, peers) : el("p", {}, "Noch keine Peers."),
@@ -1013,15 +1076,38 @@ async function filesPage() {
     el("strong", {}, "Datei auswählen oder hierher ziehen"),
     el("span", { class: "hint" }, "Die Datei bleibt auf diesem PC. Nur ihr SHA-256-Fingerabdruck wird berechnet."), input);
   const out = el("div", { class: "out", "aria-live": "polite" });
+  // Salt for notarizations made on another node (format 1.12): typed in or read from the proof JSON.
+  const salt = el("input", { type: "text", id: "salt", class: "mono", autocomplete: "off", spellcheck: "false", "aria-describedby": "salt-hint" });
+  const proof = el("input", { type: "file", id: "prooffile", accept: ".json,application/json", class: "sr-only" });
+  const saltBox = el("details", {}, el("summary", {}, "Notarisierung von einem anderen Node prüfen (Salt)"),
+    el("label", { for: "salt" }, el("span", { class: "label-text" }, "Salt aus dem Nachweis"),
+      el("span", { class: "hint", id: "salt-hint" }, "32 Zeichen (0–9, a–f). Steht im PDF und in „… - Nachweis.json“. " +
+        "Für Notarisierungen auf diesem PC und für ältere ohne Salt nicht nötig."), salt),
+    el("div", { class: "actions" }, el("label", { for: "prooffile", class: "btn" }, "Nachweis.json laden"), proof));
+  let last = null;
   const handle = async (file) => {
     if (!file) return;
+    last = file;
     out.replaceChildren(msg("info", "Berechne Fingerabdruck von „" + file.name + "“ …"));
     try {
+      const sv = salt.value.trim().toLowerCase();
+      if (sv && !/^[0-9a-f]{32}$/.test(sv)) throw new Error("Der Salt hat 32 Zeichen aus 0–9 und a–f.");
       const hash = await sha256File(file);
-      const res = await api("notary/" + hash);
-      out.replaceChildren(notaryResult(file, hash, res));
+      const res = await api("notary/" + hash + (sv ? "?salt=" + sv : ""));
+      out.replaceChildren(notaryResult(file, hash, res, sv));
     } catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
   };
+  salt.addEventListener("change", () => handle(last));
+  proof.addEventListener("change", async () => {
+    try {
+      const f = proof.files[0]; proof.value = "";
+      if (!f || f.size > 64 * 1024) throw new Error("Das ist keine Nachweis-Datei.");
+      const j = JSON.parse(await f.text());
+      if (j.format !== "privchain-notary-proof" || !/^[0-9a-f]{32}$/.test(j.salt)) throw new Error("Das ist keine Nachweis-Datei von PrivChain.");
+      salt.value = j.salt;
+      if (last) handle(last); else out.replaceChildren(msg("info", "Salt übernommen. Wähl jetzt die Datei aus."));
+    } catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); }
+  });
   input.addEventListener("change", () => handle(input.files[0]));
   drop.addEventListener("dragover", (ev) => { ev.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
@@ -1030,15 +1116,17 @@ async function filesPage() {
     pageHead("Dateien notarisieren und prüfen", ""),
     el("p", {}, "Speichert den Fingerabdruck einer Datei in der Blockchain. Später kannst du prüfen, ob eine Datei seitdem unverändert ist. " +
       "Schon ein geändertes Zeichen ergibt einen völlig anderen Fingerabdruck."),
-    drop, out,
+    drop, saltBox, out,
     await anchorsOverview(),
     el("h2", {}, "Hinweise"),
     el("ul", { class: "notes" },
       el("li", {}, "Die Blockchain speichert nur den Fingerabdruck, keinen Dateinamen, keine Größe, keinen Inhalt."),
-      el("li", {}, "Wer dieselbe Datei besitzt und Zugriff auf deine Blockchain hat, kann sehen, dass und wann du sie notarisiert hast."),
+      el("li", {}, "Neue Notarisierungen speichern den Fingerabdruck zusammen mit einem zufälligen Salt. Wer nur die Datei hat, findet sie " +
+        "in der Blockchain nicht. Wer sie auf einem anderen Node prüfen soll, braucht Datei und Salt: Gib den Nachweis (PDF oder Nachweis.json) mit."),
+      el("li", {}, "Ältere Notarisierungen ohne Salt (vor Version 1.12) kann jeder finden, der dieselbe Datei besitzt."),
       el("li", {}, "Die Notarisierung in deiner eigenen Blockchain belegt dir selbst, dass die Datei unverändert ist. " +
         "Gegenüber Dritten wird der Zeitpunkt erst durch die Bitcoin-Verankerung belastbar."),
-      el("li", {}, "Bitcoin-Verankerung sendet nur einen verschleierten Wert, nie die Datei. Nachweise liegen lokal und werden im Backup gesichert.")),
+      el("li", {}, "Bitcoin-Verankerung sendet nur einen verschleierten Wert, nie die Datei. Nachweise und Salts liegen lokal und werden im Backup gesichert.")),
   );
 }
 
@@ -1075,7 +1163,7 @@ function anchorSection(file, hash, a, note) {
     box.append(
       el("p", {}, "Macht den Zeitpunkt auch gegenüber anderen nachweisbar. Dafür wird ein mit einer Zufallszahl " +
         "verschleierter Wert an drei öffentliche OpenTimestamps-Server geschickt, nicht die Datei und nicht ihr Fingerabdruck. " +
-        "Die Server sehen deine IP-Adresse."),
+        "Bei eingeschaltetem Netzwerk läuft das über Tor. Ohne Netzwerk sehen die Server deine IP-Adresse."),
       el("div", { class: "actions" }, button("Mit Bitcoin verankern", true, async () => {
         out.replaceChildren(msg("info", "Sende an die Zeitstempel-Server …"));
         const r = await post("anchor", { sha256: hash });
@@ -1106,7 +1194,9 @@ function anchorSection(file, hash, a, note) {
   return box;
 }
 
-async function anchorsOverview() {
+let otsPoll = null; // "Alle aktualisieren" runs on the server, one proof at a time with pauses; this only re-reads /api/anchors
+async function anchorsOverview(running) {
+  clearTimeout(otsPoll);
   const res = await api("anchors");
   if (!res.anchors.length) return "";
   const t = el("table", {}, thead("Fingerabdruck", "Status"));
@@ -1116,30 +1206,41 @@ async function anchorsOverview() {
         a.error ? "beschädigt" : a.complete ? "Bitcoin-Block " + a.bitcoin_heights.join(", ") : "Bestätigung ausstehend"))));
   }
   const box = el("div", {}, el("h2", {}, "Meine Verankerungen"), el("div", { class: "wrap" }, t));
-  if (APP && res.anchors.some((a) => !a.complete && !a.error)) {
+  const open = res.anchors.filter((a) => !a.complete && !a.error).length;
+  const poll = (until) => (otsPoll = setTimeout(async () => {
+    if (box.isConnected) box.replaceWith(await anchorsOverview(Date.now() < until ? until : 0).catch(() => box));
+  }, 15000));
+  if (APP && open && running) {
+    box.append(msg("info", "Läuft im Hintergrund, einzeln mit Pausen von 10 bis 60 Sekunden zwischen den Nachweisen. " +
+      "Diese Liste aktualisiert sich selbst."));
+    poll(running);
+  } else if (APP && open) {
     const b = el("button", {}, "Alle aktualisieren"), out = el("div", { class: "out", "aria-live": "polite" });
     b.addEventListener("click", async () => {
       b.disabled = true; b.setAttribute("aria-busy", "true");
-      try { await post("anchor/refresh"); box.replaceWith(await anchorsOverview()); }
-      catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); b.disabled = false; b.removeAttribute("aria-busy"); }
+      try {
+        const r = await post("anchor/refresh");
+        box.replaceWith(await anchorsOverview(Date.now() + (r.count + 1) * 75000)); // upper bound: 60 s pause + request per proof
+      } catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); b.disabled = false; b.removeAttribute("aria-busy"); }
     });
     box.append(el("div", { class: "actions" }, b), out);
   }
   return box;
 }
 
-function exportSection(file, hash) {
+function exportSection(file, hash, salt) {
   const out = el("div", { class: "out", "aria-live": "polite" });
   return el("section", { class: "anchor" }, el("h2", {}, "Nachweis speichern"),
-    el("p", {}, "Speichert einen PDF-Bericht (und die .ots-Datei, falls verankert) im Ordner „PrivChain Nachweise“ in deinen Dokumenten."),
+    el("p", {}, "Speichert einen PDF-Bericht im Ordner „PrivChain Nachweise“ in deinen Dokumenten, dazu die .ots-Datei (falls verankert) " +
+      "und bei Notarisierungen mit Salt die Datei „Nachweis.json“."),
     el("div", { class: "actions" }, actionButton("Nachweis speichern (PDF)", true, out, async () => {
-      const r = await post("export", { sha256: hash, name: file.name });
+      const r = await post("export", { sha256: hash, name: file.name, salt: salt || "" });
       out.replaceChildren(msg(true, "Gespeichert: " + r.paths.join(" · ")),
         el("div", { class: "actions" }, actionButton("Ordner öffnen", false, out, () => post("anchor/open-folder"))));
     })), out);
 }
 
-function notaryResult(file, hash, res) {
+function notaryResult(file, hash, res, salt) {
   const box = el("div", { class: "result" });
   box.append(kv([["Datei", file.name + " (nur lokal angezeigt)"], ["SHA-256", hashText(hash)]]));
   if (res.records.length) {
@@ -1148,26 +1249,31 @@ function notaryResult(file, hash, res) {
       ? "Notarisiert in Block " + first.block_height + " am " + time(first.block_timestamp) + ". Die Datei ist seitdem unverändert." +
         (res.chain_valid ? "" : " ACHTUNG: Die Blockchain ist beschädigt, das Ergebnis ist nicht vertrauenswürdig.")
       : "Notarisierung kommt in den nächsten Block."));
-    const t = el("table", {}, thead("Status", "Block", "Zeit", "Transaktion"));
+    const t = el("table", {}, thead("Status", "Block", "Zeit", "Transaktion", "Salt"));
     for (const r of res.records) {
       t.append(el("tr", {}, el("td", {}, el("span", { class: "pill " + (r.status === "confirmed" ? "ok" : "warn") }, r.status === "confirmed" ? "bestätigt" : "ausstehend")),
         el("td", {}, r.block_height !== null ? link("#/block/" + r.block_height, String(r.block_height), "mono") : "–"),
-        el("td", {}, time(r.block_timestamp || r.tx_timestamp)), el("td", {}, link("#/tx/" + r.tx_id, short(r.tx_id), "mono"))));
+        el("td", {}, time(r.block_timestamp || r.tx_timestamp)), el("td", {}, link("#/tx/" + r.tx_id, short(r.tx_id), "mono")),
+        el("td", {}, r.salt ? hashText(r.salt) : "ohne (älteres Format)")));
     }
     box.append(el("div", { class: "wrap" }, t));
     if (!first && APP) box.append(el("p", {}, link("#/new-block", "Block erzeugen")));
-    if (APP) box.append(anchorSection(file, hash, res.anchor), exportSection(file, hash));
+    if (res.records.some((r) => r.salt)) box.append(el("p", { class: "hint" }, "Wer diese Notarisierung auf einem anderen Node prüfen soll, " +
+      "braucht die Datei und den Salt. Beides steht im Nachweis."));
+    if (APP) box.append(anchorSection(file, hash, res.anchor), exportSection(file, hash, salt));
     else if (res.anchor) box.append(anchorStatus(res.anchor));
     return box;
   }
-  box.append(msg("warn", "Diese Datei ist in genau dieser Form nicht notarisiert."));
+  box.append(msg("warn", "Diese Datei ist in genau dieser Form nicht notarisiert" +
+    (salt ? " (auch nicht mit diesem Salt)." : ". Stammt die Notarisierung von einem anderen Node, gib oben den Salt aus dem Nachweis ein.")));
   if (APP) {
     box.append(form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" }],
       "Fingerabdruck notarisieren", async (v, f) => {
         const r = await post("notarize", { sha256: hash, wallet_password: v.wallet_password });
         clearPasswords(f);
         return el("span", {}, "Notarisierung ", link("#/tx/" + r.id, short(r.id), "mono"), " kommt in den nächsten Block. · ",
-          link("#/new-block", "Block erzeugen"));
+          link("#/new-block", "Block erzeugen"), el("br"), "Salt: ", hashText(r.salt),
+          " – steht auch im Nachweis (PDF und Nachweis.json). Ohne ihn kann niemand auf einem anderen Node die Datei zuordnen.");
       }));
     box.append(anchorSection(file, hash, res.anchor));
     if (res.anchor) box.append(exportSection(file, hash));
@@ -1502,11 +1608,18 @@ async function txPage(id) {
     ]),
     el("h2", {}, "Inhalt"),
     r.notary_sha256 ? kv([["Notarisierter Fingerabdruck (SHA-256)", hashText(r.notary_sha256)]]) :
+    r.notary_commit ? el("div", {}, kv([["Notarisierung mit Salt", hashText(r.notary_commit)]]),
+      el("p", { class: "hint" }, "Ohne die Datei und ihren Salt aus dem Nachweis lässt sich nicht erkennen, zu welcher Datei dieser Wert gehört.")) :
     t.type === "cert_issue" ? kv([["Zertifikat registriert", el("span", {}, "Fingerabdruck ", hashText(t.payload.digest))],
       ["Aussteller-Adresse", link("#/address/" + r.sender_address, r.sender_address, "mono")]]) :
     t.type === "cert_revoke" ? kv([["Widerruf von", link("#/tx/" + t.payload.cert, t.payload.cert, "mono")]]) :
     r.token && t.type === "token_create" ? kv([["Neuer Token", r.token.symbol + " – " + r.token.name],
       ["Gesamtmenge", fmtNum(r.token.supply)], ["An", link("#/address/" + r.token.to, r.token.to, "mono")]]) :
+    r.token && r.token.outputs ? el("div", {}, kv([["Token", r.token.token],
+      ["Von (ganz ausgegeben)", el("span", {}, ...r.token.inputs.flatMap((a, i) => [i ? el("br") : "", link("#/address/" + a, a, "mono")]))],
+      ...r.token.outputs.map((o) => ["An", el("span", {}, fmtNum(o.amount) + " an ", link("#/address/" + o.to, o.to, "mono"))])]),
+      el("p", { class: "hint" }, "Format ab PrivChain 1.12: Jede Absender-Adresse wird vollständig ausgegeben. Ein Rest ist eine normale Ausgabe, " +
+        "nicht als Wechselgeld gekennzeichnet. Mehrere Absender-Adressen in einer Überweisung gehören erkennbar derselben Person.")) :
     r.token ? kv([["Token", r.token.token], ["Menge", fmtNum(r.token.amount)],
       ["Von", link("#/address/" + r.sender_address, r.sender_address, "mono")], ["An", link("#/address/" + r.token.to, r.token.to, "mono")],
       ["Rest (Wechselgeld) an", r.token.change ? link("#/address/" + r.token.change, r.token.change, "mono") : "–"]]) :
@@ -1538,6 +1651,7 @@ async function route(ev) {
   if (APP) api("status").then((s) => {
     const b = document.getElementById("pending-badge");
     b.hidden = !s.pending; b.replaceChildren(String(s.pending), el("span", { class: "sr-only" }, " ausstehend"));
+    if (s.network) setFoot(s.network);
   }).catch(() => {});
   try {
     if (parts[0] === "block" && parts[1]) await blockPage(parts[1]);

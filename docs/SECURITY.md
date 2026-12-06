@@ -4,11 +4,12 @@
 | Schicht | Maßnahme |
 |---|---|
 | Kryptografie | nur `cryptography` (PyCA/OpenSSL). Keine Eigenbauten. Algorithmen-IDs in allen Datenformaten. |
-| Hashing | SHA-256 mit Domain Separation (Transaktion, Block, Merkle-Blatt, Merkle-Knoten) |
+| Hashing | SHA-256 mit Domain Separation (Transaktion v1/v2, Block, Merkle-Blatt, Merkle-Knoten, Zertifikat v2, Notarisierung v2) |
+| Transaktionen v2 | Genesis-Hash als signiertes Feld `chain` (kein Replay auf anderen Blockchains), eigene Domäne `privchain/tx/v2`, Mit-Signaturen (`cosigners`) für Überweisungen mit mehreren Absender-Adressen. v1 bleibt gültig. |
 | Signaturen | Ed25519: deterministisch, kein Nonce-Risiko wie bei ECDSA, nicht formbar |
 | Schlüsselspeicher | Argon2id (RFC 9106: t=3, m=64 MiB, p=4) → AES-256-GCM mit AAD. Atomares Schreiben (tmp + fsync + rename), Dateirechte 0600 unter Unix |
 | Schlüssel im Speicher | `SigningKey.__repr__` gibt nie Schlüsselmaterial aus. Kein Logging von Schlüsseln, Passwörtern oder Payloads. |
-| Eingaben | exakte Feldsätze, Hex-Längen, Größenlimits, Typ-Registry, Float-Verbot, begrenzte KDF-Parameter (verhindert Speicher-DoS über präparierte Boxen) |
+| Eingaben | exakte Feldsätze, Hex-Längen, Größenlimits, Typ-Registry, Float-Verbot, begrenzte KDF-Parameter (verhindert Speicher-DoS über präparierte Boxen). Inhalte aus der Blockchain entschlüsselt die App nur mit genau den Standard-Parametern, jede Box höchstens mit 256 MiB, geprüft bevor Argon2id läuft. Neue verschlüsselte Transaktionen v2 müssen die Standard-Parameter haben. |
 | Datenbank | parametrisierte SQL-Statements (keine Injection), atomare Blockschreibvorgänge, `synchronous=FULL`, Explorer öffnet die DB **read-only** |
 | Explorer | bindet nur an loopback, Host-Header-Allowlist (DNS-Rebinding), nur GET, strikte CSP ohne Inline-Skripte, `textContent` statt `innerHTML`, kein Access-Log, keine Fehlerdetails an den Client |
 | Desktop-App | eigenes Fenster (WebView2, private mode), Server nur auf zufälligem loopback-Port. Schreibaktionen nur mit 256-Bit-Sitzungs-Token im Header `X-PrivChain-Token` (konstantzeitiger Vergleich). Ein eigener Header erzwingt einen CORS-Preflight, den der Server nie erlaubt, deshalb kein CSRF. Nur `application/json`, Body ≤ 64 KiB, Vorgänge serialisiert. Passwörter werden pro Aktion abgefragt und nicht im Speicher gehalten, außer im Entwicklermodus (nur Arbeitsspeicher). |
@@ -49,10 +50,17 @@
   und geben mit dem alten Wallet-Passwort allein den Node-Schlüssel preis. Abhilfe: nach der Umstellung neu sichern und
   alte Kopien löschen. Vollständig hilft nur eine neue Blockchain mit neuen Wörtern.
 - **P2P-Grenzen:** Block ≤ 4 MiB, Antworten ≤ 8 MiB, Host-Header-Prüfung, 30 s Socket-Timeout,
-  ≤ 32 Verbindungen, ≤ 60 eingehende Transaktionen pro Minute, Mempool-Einträge verfallen nach 24 h. Jeder Fehler in
-  Peer-Daten wird zu `PeerError` und stoppt nur den Abgleich mit diesem Peer. Details: ARCHITECTURE.md.
-- **Kein Microsoft-Code-Signing:** kostet jährlich Geld. Folge: SmartScreen-Warnung bei der ersten Installation.
-  Die Integrität der Updates sichert davon unabhängig die eigene Ed25519-Signatur.
+  ≤ 32 Verbindungen, ≤ 60 eingehende Transaktionen pro Minute insgesamt und ≤ 10 je Tor-Circuit, Mempool-Einträge
+  verfallen nach 24 h. Antworten ohne App-Version, `Date`- und `Server`-Header. Jeder Fehler in Peer-Daten wird zu
+  `PeerError` und stoppt nur den Abgleich mit diesem Peer. Details: ARCHITECTURE.md.
+- **Peer-Liste unverschlüsselt:** Die Onion-Adressen der Peers stehen im Klartext in `node.json` und damit in jedem
+  Backup. Verschlüsseln hieße, dass der Abgleich erst nach Eingabe des Wallet-Passworts läuft. Siehe THREAT_MODEL.md
+  (Risiko 15).
+- **Onion-Service nur für Ersteller oder auf Wunsch:** Teilnehmer sind standardmäßig nicht erreichbar. Damit fällt das
+  Teilnehmer-Netz untereinander weg, aber ein Teilnehmer gibt keinen dauerhaft erreichbaren Dienst preis.
+- **Kein Microsoft-Code-Signing:** Folge: SmartScreen-Warnung bei der ersten Installation. Die Integrität der Updates
+  sichert davon unabhängig die eigene Ed25519-Signatur. Kosten und Varianten (OV, EV, Cloud-Signing):
+  [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md).
 - **Kein Plugin-Loader in v1:** Python kann Plugin-Code nicht wirksam isolieren. Ein Loader für Fremdcode wäre
   eine Hintertür. Erweiterungen sind Quellcode-Module (Transaktionstypen, Konsens). Für echte Isolation ist später
   WebAssembly (z. B. wasmtime) der richtige Weg, auch für Smart Contracts.
@@ -77,8 +85,14 @@
 - [x] Explorer: nur loopback, nur lesend, Host-Prüfung, CSP, keine externen Ressourcen
 - [x] keine Telemetrie, kein Tracking, keine Verbindung ohne ausdrückliche Zustimmung: Updates (GitHub, Opt-in, sonst
   nur auf Klick „Jetzt nach Updates suchen“, User-Agent `privchain-updater`), OpenTimestamps-Kalender nur auf Klick oder
-  wenn eine externe App mit API-Schlüssel `"bitcoin": true` sendet (Kalender sehen die IP-Adresse), Bitcoin-Prüfung
-  (blockstream.info, mempool.space) nur auf Klick, Tor-Netzwerk nur nach Einschalten
+  wenn eine externe App mit API-Schlüssel `"bitcoin": true` sendet (bei eingeschaltetem Netzwerk über Tor, sonst sehen
+  die Kalender die IP-Adresse), Bitcoin-Prüfung (blockstream.info, mempool.space) nur auf Klick, Tor-Netzwerk nur nach
+  Einschalten
+- [x] Transaktionen v2 an die Blockchain gebunden, Zertifikat-Fingerabdruck an den Aussteller-Schlüssel, Notarisierung
+  mit Salt, getestet (`tests/test_txv2_112.py`)
+- [x] eigene Transaktionen einzeln, mit Zufallspause und eigener Tor-Verbindung, OpenTimestamps über Tor, getestet
+  (`tests/test_privacy_112.py`)
+- [x] keine Namen in neuen lokalen Zertifikatskopien, „Lokale Kopie löschen“, getestet (`tests/test_certs_gdpr_112.py`)
 - [x] Backup ohne Überschreiben, Restore nur nach Validierung
 - [x] atomare Schreibvorgänge für Wallets und Blöcke
 - [x] Manipulationserkennung getestet
@@ -86,7 +100,8 @@
 - [x] Externe API: nur Loopback, Schlüssel nur als SHA-256 gespeichert, getestet (`tests/test_extapi.py`)
 - [x] Updates nur mit Zustimmung, signiert, ohne Downgrade, getestet
 - [ ] Zwei-Faktor-Anmeldung auf dem GitHub-Konto (Aufgabe des Nutzers)
-- [ ] Festplattenverschlüsselung des Rechners (BitLocker) aktivieren: Aufgabe des Nutzers, schützt Klartext-Payloads in `chain.db`
+- [ ] Festplattenverschlüsselung des Rechners (BitLocker) aktivieren: Aufgabe des Nutzers, schützt Klartext-Payloads in `chain.db` und die Peer-Liste in `node.json`
+- [ ] Backups von vor 1.12 löschen, sobald sie nicht mehr gebraucht werden: Aufgabe des Nutzers, sie enthalten vollständige Zertifikatskopien mit Namen
 - [ ] externes Code-Audit vor jeder Nutzung mit echten Werten
 
 ## Dependency Audit
@@ -95,10 +110,10 @@
 | `cryptography` ≥ 44 | Ed25519, AES-GCM, Argon2id | Python Cryptographic Authority, OpenSSL-Backend, aktiv gepflegt, regelmäßig geprüft |
 | `opentimestamps` ≥ 0.4.5 | Bitcoin-Verankerung (Referenzbibliothek des OTS-Protokolls, LGPL-3.0) | bringt `python-bitcoinlib` (nur Datenstrukturen, kein Wallet) und `pycryptodomex` (RIPEMD-160/Keccak für OTS-Operationen) mit. Netzwerkzugriff nur auf Nutzeraktion, nur zu fest eingebauten Kalendern. |
 | `mnemonic` ≥ 0.21 | BIP-39-Wörter und Seed (Trezor-Referenzimplementierung, MIT) | reine Python-Bibliothek mit offiziellen Wortlisten. Die Schlüsselableitung (SLIP-0010) liegt in `crypto.py` und ist gegen die offiziellen Testvektoren geprüft. |
-| Tor (Expert Bundle, nur Windows-Installer) | Onion-Services und SOCKS für das P2P-Netzwerk | wird beim Build vom Tor-Projekt geladen und **nur eingebaut, wenn die PGP-Signatur vom Tor-Browser-Entwicklerschlüssel `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290` stammt**. Sonst bricht der Build ab. Unter Linux wird das System-`tor` genutzt. |
+| Tor (Expert Bundle, nur Windows-Installer) | Onion-Services und SOCKS für das P2P-Netzwerk | wird beim Build vom Tor-Projekt geladen, **feste Version (`TOR_VERSION`) mit gepinntem SHA-256 (`TOR_SHA256`) in `release.yml`**, und nur eingebaut, wenn Hash **und** PGP-Signatur vom Tor-Browser-Entwicklerschlüssel `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290` stimmen. Sonst bricht der Build ab. Pin anheben: [SUPPLY_CHAIN.md](SUPPLY_CHAIN.md). Unter Linux wird das System-`tor` genutzt. |
 | `pywebview` (nur Desktop-App) | natives Fenster über Microsoft WebView2 | verbreitet, BSD-Lizenz. Lädt keine externen Inhalte, die App zeigt nur die lokale Seite. |
 | `jsQR.js` 1.4.0 (vendored, Apache-2.0) | QR-Codes im Explorer lesen | unveränderte Kopie von `jsqr@1.4.0/dist/jsQR.js` (npm-Integrität sha512 geprüft), liegt lokal in `privchain/static/`, kein CDN. **Festgepinnt:** SHA-256 `bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859`, ein Test schlägt bei jeder Abweichung fehl. Enthält keine Netzwerkzugriffe (die einzige URL steht in einem Kommentar). Updates nur bewusst: Datei, Hash und Test zusammen ändern. |
-| `pyinstaller`, Inno Setup (nur Build) | .exe und Installer | laufen nur in GitHub Actions, nicht auf deinem PC |
+| `pyinstaller`, Inno Setup (nur Build) | .exe und Installer | laufen nur in GitHub Actions, nicht auf deinem PC. Inno Setup mit fester Version und SHA-256 (`INNO_VERSION`, `INNO_SHA256`). |
 | Standardbibliothek | sqlite3, http.server, json, hashlib, secrets, argparse | keine Fremdabhängigkeit |
 
 Prüfung auf bekannte Schwachstellen (benötigt Internet):
@@ -127,6 +142,12 @@ Empfehlung: `cryptography` regelmäßig aktualisieren (`pip install -U cryptogra
 | App/Updater | Schreib-API (Ablauf, falsche Passwörter, Token, CSRF, Host), Signaturprüfung, Downgrade, manipulierte Datei, keine Verbindung ohne Schlüssel | `tests/test_app.py` |
 | Externe API | Schlüssel nur als SHA-256 gespeichert, Löschen und Neu-Erzeugen, falsche Schlüssel, Sitzungs-Token gilt nicht als API-Schlüssel, fremder Host-Header, CORS-Preflight, „locked“ ohne Entwicklermodus, Zertifikate und Notarisierung inkl. `bitcoin`, automatische Blöcke | `tests/test_extapi.py` |
 | End-to-End | CLI `init → tx → block → validate → tamper-demo`, Explorer-API, Header, DNS-Rebinding, POST-Verbot | `tests/test_explorer_cli.py` |
+| Format v2 (1.12) | Replay auf fremder Blockchain, Zertifikat-Front-Running, Notarisierung bekannter Dateien nicht auffindbar, Überweisung mit mehreren Ein- und Ausgängen (vollständige Ausgabe, Zufallsreihenfolge), jeder Erzeugungsweg ergibt v2, Blockchain aus 1.11 und gemischte v1/v2-Blockchain gültig | `tests/test_txv2_112.py` |
+| P2P-Härtung (1.12) | keine Version/`Date`/`Server`, Form von `/p2p/info`, 426 für alte Clients erst ab v2-Block, abweichende Kette in beide Richtungen, Limit je Circuit, torrc mit/ohne Onion-Service, SOCKS-Authentisierung | `tests/test_p2p_hardening_112.py` |
+| Privatsphäre (1.12) | Einzelversand mit Pause und eigenen SOCKS-Zugangsdaten, kein erneuter Versand nach 4xx, kein v2 an Protokoll-1-Peers, OpenTimestamps einzeln mit Pause und über Tor | `tests/test_privacy_112.py` |
+| Zertifikate DSGVO (1.12) | keine Namen in `data/certs` und Backups, „Lokale Kopie löschen“ entfernt nur passende Dateien, Prüfen mit der Empfängerdatei | `tests/test_certs_gdpr_112.py` |
+| KDF und Lieferkette (1.12) | 1-GiB-Box abgelehnt ohne Argon2id-Lauf, Nicht-Standard-Parameter abgelehnt; keine „latest“-Downloads, SHA-256-Pins, `--require-hashes` | `tests/test_kdf_112.py`, `tests/test_supply_chain_112.py` |
+| Status (1.12) | `privchain status` zeigt den echten Netzwerkstatus, Version 1.12.0 | `tests/test_status_112.py` |
 
 Ausführen: `python -m unittest discover -s tests -t . -v`. Die Tests nutzen schwache KDF-Parameter nur für die
 Geschwindigkeit, im Produktivcode gelten immer die RFC-9106-Werte.
