@@ -1,6 +1,10 @@
 "use strict";
 // All data is inserted with textContent – never innerHTML – so chain content cannot inject markup.
 const view = document.getElementById("view");
+// Page-change token: route() bumps it, every page render goes through paint(seq, …). A render that started
+// before the user navigated away is dropped instead of overdrawing the new page.
+let routeSeq = 0;
+const paint = (seq, ...nodes) => { if (seq === routeSeq) view.replaceChildren(...nodes); return seq === routeSeq; };
 
 // Desktop-app mode: the app opens /?app=<session token>. Keep it in sessionStorage and remove it from the URL.
 const params = new URLSearchParams(location.search);
@@ -64,26 +68,39 @@ const short = (h) => (h && h.length > 20 ? h.slice(0, 10) + "…" + h.slice(-8) 
 const time = (ts) => new Date(ts * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const bytes = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : (n / 1024).toFixed(1) + " KB");
 
-async function api(path) {
-  const r = await fetch("/api/" + path);
-  const body = await r.json();
-  if (!r.ok) throw new Error(body.error || r.status);
+// Every request goes through call(): errors always carry a German message; the parsed body and HTTP status
+// stay on the error (e.g. 409 "bereits notarisiert" with the existing tx ids).
+async function call(path, opts) {
+  let r, body;
+  try { r = await fetch("/api/" + path, opts); }
+  catch { throw new Error("Keine Verbindung zur App. Läuft PrivChain noch?"); }
+  try { body = JSON.parse(await r.text()); }
+  catch { throw new Error("Server antwortet nicht wie erwartet (HTTP " + r.status + ")."); }
+  if (!r.ok) throw Object.assign(new Error((body && body.error) || "Anfrage fehlgeschlagen (HTTP " + r.status + ")."), { status: r.status, body });
   return body;
 }
-async function post(path, body) {
-  const r = await fetch("/api/" + path, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-PrivChain-Token": TOKEN },
-    body: JSON.stringify(body || {}),
-  });
-  const res = await r.json();
-  if (!r.ok) throw new Error(res.error || r.status);
-  return res;
-}
+const api = (path) => call(path);
+const post = (path, body) => call(path, {
+  method: "POST", headers: { "Content-Type": "application/json", "X-PrivChain-Token": TOKEN },
+  body: JSON.stringify(body || {}),
+});
 // Message box: ok=true success, ok=false error (role=alert), or a kind "warn" / "info".
 const msg = (ok, text) => {
   const kind = ok === true ? "ok" : ok === false ? "bad" : ok;
   return el("div", { class: "msg " + kind, role: kind === "bad" ? "alert" : "status" }, text);
 };
+// Safety net: a promise rejection nobody caught still reaches the user, in the fixed #alert region.
+const alertBox = document.getElementById("alert");
+function showAlert(text) {
+  const x = el("button", { class: "icon-btn", type: "button", "aria-label": "Fehlermeldung schließen" }, icon("M6 6l12 12M18 6L6 18"));
+  x.addEventListener("click", () => { alertBox.hidden = true; alertBox.replaceChildren(); });
+  alertBox.replaceChildren(el("span", {}, text), x);
+  alertBox.hidden = false;
+}
+window.addEventListener("unhandledrejection", (ev) => {
+  ev.preventDefault();
+  showAlert("Fehler: " + ((ev.reason && ev.reason.message) || String(ev.reason)));
+});
 // Page header: h1 (focus target after navigation), optional one-line lead, optional actions.
 function pageHead(title, lead, ...actions) {
   const head = el("div", { class: "page-head" }, el("div", {}, el("h1", {}, title), lead ? el("p", { class: "lead" }, lead) : ""));
@@ -119,6 +136,7 @@ function form(fields, submitLabel, onSubmit, btnClass = "primary") {
       : el("input", { type: x.type, name: x.name, autocomplete: x.type === "password" ? "off" : "on" });
     if (x.required) input.required = true;
     if (x.min) input.minLength = x.min;
+    if (x.max) input.maxLength = x.max;
     if (x.value) input.value = x.value;
     const lab = el("label", { "data-field": x.name }, el("span", { class: "label-text" }, x.label));
     if (x.hint) {
@@ -127,6 +145,11 @@ function form(fields, submitLabel, onSubmit, btnClass = "primary") {
       input.setAttribute("aria-describedby", id);
     }
     lab.append(input);
+    if (x.counter) { // remaining characters; maxlength already stops typing at the server limit
+      const c = el("span", { class: "hint counter" }, "0 / " + x.max);
+      input.addEventListener("input", () => (c.textContent = input.value.length + " / " + x.max));
+      lab.append(c);
+    }
     if (x.hidden) lab.hidden = true;
     f.append(lab);
   }
@@ -135,12 +158,16 @@ function form(fields, submitLabel, onSubmit, btnClass = "primary") {
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const v = {};
-    for (const i of f.querySelectorAll("input, textarea, select")) if (i.name) v[i.name] = i.type === "checkbox" ? i.checked : i.value;
+    // single-line text is trimmed; multi-line content stays as typed (signed text is never altered)
+    for (const i of f.querySelectorAll("input, textarea, select")) if (i.name) v[i.name] = i.type === "checkbox" ? i.checked : i.type === "text" ? i.value.trim() : i.value;
     f.querySelectorAll("[aria-invalid]").forEach((i) => i.removeAttribute("aria-invalid"));
     btn.disabled = true; btn.setAttribute("aria-busy", "true"); out.replaceChildren();
     try {
+      const blank = [...f.querySelectorAll("input[type=text], textarea")].find((i) => i.required && i.name && !i.value.trim());
+      if (blank) throw fieldError("Das Feld darf nicht nur aus Leerzeichen bestehen.", blank.name);
       if (remember && v.dev_remember) { await enableDev(v); f.querySelector("[name=dev_remember]").checked = false; }
-      out.replaceChildren(msg(true, await onSubmit(v, f)));
+      const res = await onSubmit(v, f);
+      out.replaceChildren(res instanceof Element && res.classList.contains("msg") ? res : msg(true, res)); // a returned .msg keeps its own kind
     }
     catch (e) {
       out.replaceChildren(msg(false, "Fehler: " + e.message));
@@ -167,7 +194,7 @@ function setDev(s) {
     ? "Entwicklermodus aktiv: Passwörter werden bis zum Sperren gemerkt."
     : "Entwicklermodus gesperrt: Passwörter werden wieder abgefragt.";
 }
-const refreshDev = () => post("dev/status").then(setDev).catch(() => {});
+const refreshDev = () => post("dev/status").then(setDev).catch(() => {}); // silent: keeps the last known state, pages show their own errors
 // Warn once per app run (sessionStorage holds only this flag); cancelling unticks the box.
 function confirmDev(box) {
   if (sessionStorage.getItem("devWarned")) return;
@@ -210,9 +237,9 @@ function copyButton(text, target) {
 }
 const clearPasswords = (f) => f.querySelectorAll("input[type=password]").forEach((i) => (i.value = ""));
 
-function setupPage() {
-  document.body.classList.add("setup");
-  view.replaceChildren(
+function setupPage(seq = routeSeq) {
+  if (seq === routeSeq) document.body.classList.add("setup");
+  paint(seq,
     pageHead("PrivChain einrichten"),
     el("h2", {}, "Neue Blockchain erstellen"),
     el("p", {}, "Lege zwei Passwörter fest. Sie verschlüsseln deine Schlüssel auf diesem PC. " +
@@ -241,21 +268,37 @@ function setupPage() {
       if (v.wallet_password !== v.wallet_password2) throw fieldError("Die Passwörter stimmen nicht überein.", "wallet_password2");
       const r = await post("join", { peer: v.peer.trim(), wallet_password: v.wallet_password });
       clearPasswords(f);
-      const go = el("button", { class: "primary" }, "Genesis-Hash stimmt, weiter");
-      go.addEventListener("click", () => wordsPage(r.words, "Beigetreten"));
-      const no = el("button", { class: "danger" }, "Stimmt nicht, abbrechen");
-      no.addEventListener("click", async () => { await post("join/cancel"); setupPage(); });
-      view.replaceChildren(pageHead("Genesis-Hash vergleichen"),
-        msg("warn", "Vergleiche diesen Genesis-Hash mit dem Ersteller der Blockchain (z. B. am Telefon). Stimmt er nicht überein, " +
-          "bist du mit einer falschen Blockchain verbunden. Dann brich ab."),
-        el("p", { class: "hash-block" }, hashText(r.genesis)), el("div", { class: "actions" }, go, no));
+      if (f.isConnected) joinPage(routeSeq, r.genesis, r.words); // otherwise the next page load shows the pending join
       focusTitle();
       return "";
     }),
   );
 }
 
-// Shows the 24 recovery words once; the user must confirm before continuing.
+// Joined, but the genesis hash is not confirmed yet (node.json join_pending, survives reloads). Until the user
+// confirms, the server refuses every write; the UI shows only this page. words: only right after the join.
+function joinPage(seq, genesis, words) {
+  const out = el("div", { class: "out", "aria-live": "polite" });
+  const home = async () => { location.hash = "#/"; await route(); focusTitle(); };
+  const go = actionButton("Genesis-Hash stimmt, bestätigen", true, out, async () => {
+    await post("join/confirm");
+    if (words) wordsPage(words, "Beigetreten"); else await home();
+  });
+  const no = actionButton("Stimmt nicht, abbrechen", "danger", out, async () => { await post("join/cancel"); await home(); });
+  if (!paint(seq, pageHead("Genesis-Hash vergleichen", "Der Beitritt wartet auf deine Bestätigung."),
+    msg("warn", "Vergleiche diesen Genesis-Hash mit dem Ersteller der Blockchain (z. B. am Telefon). Stimmt er nicht überein, " +
+      "bist du mit einer falschen Blockchain verbunden. Dann brich ab. Bis du bestätigst, sind Transaktionen, Blöcke und " +
+      "alle anderen Schreibaktionen gesperrt."),
+    el("p", { class: "hash-block" }, hashText(genesis)),
+    words ? "" : el("p", { class: "hint" }, "Deine Wiederherstellungswörter siehst du nach dem Bestätigen unter Einstellungen → " +
+      "Wiederherstellungswörter anzeigen."),
+    el("div", { class: "actions" }, go, no), out)) return;
+  document.body.classList.add("setup"); // no navigation while pending: confirm or cancel
+  focusTitle();
+}
+
+// Shows the 24 recovery words once; the user must confirm before continuing. Not gated by routeSeq on purpose:
+// words returned only once (init, setup, join) must reach the user even if they clicked elsewhere meanwhile.
 function wordsPage(words, title) {
   const grid = el("ol", { class: "words" });
   for (const w of words.split(" ")) grid.append(el("li", {}, w));
@@ -284,7 +327,7 @@ function wordsSettings(st, creator) {
         ...(creator ? [{ name: "node_password", type: "password", label: "Node-Passwort", required: true, dev: "node" }] : [])], "Wörter anzeigen",
         async (v, f) => {
           const r = await post("words/show", { wallet_password: v.wallet_password, node_password: v.node_password });
-          clearPasswords(f); wordsPage(r.words, "Noch einmal"); return "";
+          clearPasswords(f); if (f.isConnected) wordsPage(r.words, "Noch einmal"); return "";
         }));
   } else {
     box.append(el("p", {}, "Noch nicht eingerichtet. Danach erzeugte Transaktionsschlüssel lassen sich mit 24 Wörtern wiederherstellen. " +
@@ -312,7 +355,7 @@ function wordsSettings(st, creator) {
 const toInt = (v) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 1) throw new Error("Gib eine ganze Zahl ab 1 ein."); return n; };
 const fmtNum = (n) => n.toLocaleString("de-DE");
 
-async function tokensPage() {
+async function tokensPage(seq = routeSeq) {
   const all = await api("tokens");
   const list = el("table", {}, thead("Kürzel", "Name", "Gesamtmenge", "Adressen mit Guthaben"));
   for (const t of all.tokens) list.append(el("tr", {}, el("td", { class: "mono" }, t.symbol), el("td", {}, t.name),
@@ -323,7 +366,7 @@ async function tokensPage() {
     : [pageHead("Token", "Alle Lern-Token dieser Blockchain."), intro];
   parts.push(el("h2", {}, "Alle Token in dieser Blockchain"),
     all.tokens.length ? el("div", { class: "wrap" }, list) : el("p", {}, "Noch keine Token."));
-  view.replaceChildren(...parts);
+  if (!paint(seq, ...parts)) return;
   if (APP && dev.wallet) view.querySelector(".wallet-hero form").requestSubmit(); // dev mode: show the balance right away
 }
 
@@ -368,7 +411,7 @@ function walletParts(intro, chainTokens) {
       { name: "amount", type: "number", label: "Menge", required: true },
       pw,
     ], "Senden", async (v, f) => {
-      const r = await post("token/send", { symbol: v.symbol.trim().toUpperCase(), to: v.to.trim(), amount: toInt(v.amount),
+      const r = await post("token/send", { symbol: v.symbol.trim().toUpperCase(), to: v.to.trim().toLowerCase(), amount: toInt(v.amount),
         wallet_password: v.wallet_password });
       clearPasswords(f);
       return el("span", {}, r.ids.length + " Überweisung(en) ausstehend bis zum nächsten Block. Die genutzten Adressen werden ganz " +
@@ -664,7 +707,9 @@ function certResult(r) {
   ]), el("p", { class: "hint" }, "Verlass dich auf die Aussteller-Adresse, wenn du sie aus einer vertrauenswürdigen Quelle kennst. Der Name ist eine Selbstangabe."));
 }
 
-async function certsPage() {
+// Limits = certs.FIELDS on the server (single source of truth; tests/test_ui_113.py compares them).
+const CERT_MAX = { issuer_name: 80, title: 120, holder: 120, details: 1000 };
+async function certsPage(seq = routeSeq) {
   const pw = { name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" };
   // verify
   const input = el("input", { type: "file", id: "certfile", accept: ".json,application/json" });
@@ -683,7 +728,7 @@ async function certsPage() {
   drop.addEventListener("drop", (ev) => { ev.preventDefault(); drop.classList.remove("over"); check(ev.dataTransfer.files[0]); });
   // issued list
   const issued = (await post("cert/issued")).certs;
-  const list = el("table", {}, thead("Titel", "Für", "Datum", "Status", ""));
+  const list = el("table", {}, thead("Titel", "Für", "Datum", "Transaktion", "Status", ""));
   for (const c of issued) {
     const cell = el("td"), rv = el("div");
     cell.append(rv);
@@ -703,20 +748,22 @@ async function certsPage() {
     if (c.legacy_plaintext) holder.append(" ", el("span", { class: "pill warn" }, "alte Kopie mit Namen"));
     cell.append(deleteLocal(c, holder));
     list.append(el("tr", {}, el("td", {}, c.title), holder, el("td", {}, c.issued),
+      el("td", {}, link("#/tx/" + c.tx, c.tx.slice(0, 8), "mono")),
       el("td", {}, el("span", { class: "pill " + { valid: "ok", revoked: "bad", unknown: "warn" }[c.status] },
         { valid: "gültig", revoked: "widerrufen", unknown: "ausstehend" }[c.status])), cell));
   }
-  view.replaceChildren(
+  paint(seq,
     pageHead("Zertifikate", "Zertifikate ausstellen, prüfen und widerrufen."),
     el("p", {}, "Signierte Bescheinigungen, die jeder mit Zugriff auf diese Blockchain prüfen kann. In der Blockchain steht nur ein " +
       "Fingerabdruck. Namen und Inhalte stehen ausschließlich in der Zertifikatsdatei des Empfängers."),
     el("h2", {}, "Prüfen"), drop, vout,
     el("h2", {}, "Ausstellen"),
     form([
-      { name: "issuer_name", type: "text", label: "Aussteller (z. B. Verein, Schule, dein Name)", required: true },
-      { name: "title", type: "text", label: "Titel (z. B. Erste-Hilfe-Kurs bestanden)", required: true },
-      { name: "holder", type: "text", label: "Ausgestellt für", required: true },
-      { name: "details", type: "textarea", label: "Details (optional)", hint: "Nur, was auf dem Zertifikat stehen soll. Keine sensiblen Daten." },
+      { name: "issuer_name", type: "text", label: "Aussteller (z. B. Verein, Schule, dein Name)", required: true, max: CERT_MAX.issuer_name },
+      { name: "title", type: "text", label: "Titel (z. B. Erste-Hilfe-Kurs bestanden)", required: true, max: CERT_MAX.title },
+      { name: "holder", type: "text", label: "Ausgestellt für", required: true, max: CERT_MAX.holder },
+      { name: "details", type: "textarea", label: "Details (optional)", hint: "Nur, was auf dem Zertifikat stehen soll. Keine sensiblen Daten.",
+        max: CERT_MAX.details, counter: true },
       pw,
     ], "Zertifikat ausstellen", async (v, f) => {
       const r = await post("cert/issue", { issuer_name: v.issuer_name, title: v.title, holder: v.holder, details: v.details,
@@ -764,16 +811,16 @@ function deleteLocal(c, holderCell) {
 
 // --- Network --------------------------------------------------------------------------------
 let netTimer = null;
-async function networkPage() {
+async function networkPage(seq = routeSeq) {
   clearTimeout(netTimer);
   const st = await post("net/status");
-  api("status").then((s) => s.network && setFoot(s.network)).catch(() => {});
+  api("status").then((s) => s.network && setFoot(s.network)).catch(() => {}); // silent: footer only
   const toggle = el("input", { type: "checkbox", role: "switch" });
   toggle.checked = st.enabled;
   const out = el("div", { class: "out", "aria-live": "polite" });
   toggle.addEventListener("change", async () => {
     toggle.disabled = true;
-    try { await post("net/enable", { enabled: toggle.checked }); await networkPage(); }
+    try { await post("net/enable", { enabled: toggle.checked }); await networkPage(seq); }
     catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); toggle.disabled = false; }
   });
   const state = { off: "aus", starting: "verbinde mit dem Tor-Netzwerk … (1–3 Minuten)", ready: "verbunden", error: "Fehler" }[st.state] || st.state;
@@ -787,7 +834,7 @@ async function networkPage() {
     else if (p.outdated) info.append(msg("warn", "Teilnehmer muss aktualisieren (PrivChain 1.12). Deine neuen Transaktionen gehen erst an diesen Node, " +
       "wenn er aktualisiert hat."));
     peers.append(el("tr", {}, el("td", {}, el("span", { class: "mono", title: p.address }, short(p.address))), info,
-      el("td", {}, actionButton("Entfernen", "danger", out, async () => { await post("net/peer", { remove: p.address }); networkPage(); }))));
+      el("td", {}, actionButton("Entfernen", "danger", out, async () => { await post("net/peer", { remove: p.address }); await networkPage(seq); }))));
   }
   const parts = [
     pageHead("Netzwerk", st.authority
@@ -805,7 +852,7 @@ async function networkPage() {
     pub.checked = st.publish_onion;
     pub.addEventListener("change", async () => {
       pub.disabled = true;
-      try { await post("net/enable", { enabled: st.enabled, publish_onion: pub.checked }); await networkPage(); }
+      try { await post("net/enable", { enabled: st.enabled, publish_onion: pub.checked }); await networkPage(seq); }
       catch (e) { out.replaceChildren(msg(false, "Fehler: " + e.message)); pub.disabled = false; }
     });
     parts.splice(3, 0, el("label", { class: "row switch" }, pub, "Für andere Teilnehmer erreichbar (eigene Onion-Adresse)"),
@@ -820,24 +867,28 @@ async function networkPage() {
     ]));
     parts.push(el("h2", {}, "Peers"), st.peers.length ? el("div", { class: "wrap" }, peers) : el("p", {}, "Noch keine Peers."),
       form([{ name: "add", type: "text", label: "Peer hinzufügen (…onion)", required: true }], "Hinzufügen", async (v) => {
-        await post("net/peer", { add: v.add.trim() }); setTimeout(networkPage, 300); return "Hinzugefügt.";
+        await post("net/peer", { add: v.add.trim() });
+        setTimeout(() => networkPage(seq).catch((e) => out.replaceChildren(msg(false, "Fehler: " + e.message))), 300);
+        return "Hinzugefügt.";
       }),
-      el("div", { class: "actions" }, actionButton("Jetzt abgleichen", true, out, async () => { await post("net/sync"); await networkPage(); })));
-    if (st.state === "starting") netTimer = setTimeout(() => { if (location.hash === "#/network") networkPage(); }, 3000);
+      el("div", { class: "actions" }, actionButton("Jetzt abgleichen", true, out, async () => { await post("net/sync"); await networkPage(seq); })));
+    if (st.state === "starting") netTimer = setTimeout(() => {
+      if (seq === routeSeq) networkPage(seq).catch((e) => out.replaceChildren(msg(false, "Fehler: " + e.message)));
+    }, 3000);
   }
-  view.replaceChildren(...parts);
+  paint(seq, ...parts);
 }
 
-async function addressPage(addr) {
+async function addressPage(addr, seq = routeSeq) {
   const r = await api("address/" + addr);
-  view.replaceChildren(pageHead("Adresse"), el("p", { class: "hash-block" }, hashText(r.address)),
+  paint(seq, pageHead("Adresse"), el("p", { class: "hash-block" }, hashText(r.address)),
     r.balances.length
       ? el("div", {}, el("h2", {}, "Guthaben"), kv(r.balances.map((b) => [b.symbol, fmtNum(b.balance)])))
       : el("p", {}, "Kein Guthaben (leer oder nie benutzt). Leere Adressen sind normal: Nach jeder Überweisung wandert der Rest auf eine neue Adresse."));
 }
 
-function newTxPage() {
-  view.replaceChildren(
+function newTxPage(seq = routeSeq) {
+  paint(seq,
     pageHead("Neue Transaktion", "Eine Notiz oder Daten in die Blockchain schreiben."),
     el("p", {}, "Jede Transaktion wird mit einem neuen Einmal-Schlüssel signiert. Inhalte im Klartext sind dauerhaft lesbar. Trag keine persönlichen Daten ein."),
     form([
@@ -855,16 +906,16 @@ function newTxPage() {
   );
 }
 
-async function newBlockPage() {
+async function newBlockPage(seq = routeSeq) {
   const s = await api("status");
   if (!s.authority) {
-    view.replaceChildren(pageHead("Block erzeugen"),
+    paint(seq, pageHead("Block erzeugen"),
       msg("info", "Blöcke erzeugt nur der Ersteller dieser Blockchain. Deine Transaktionen (" + s.pending + " ausstehend) werden " +
         "beim nächsten Abgleich an das Netzwerk geschickt und dort in einen Block aufgenommen."),
       el("div", { class: "actions" }, link("#/network", "Netzwerk öffnen", "btn")));
     return;
   }
-  view.replaceChildren(
+  paint(seq,
     pageHead("Block erzeugen", s.pending + " Transaktion(en) ausstehend. Der Block wird mit dem Node-Schlüssel signiert."),
     form([{ name: "node_password", type: "password", label: "Node-Passwort", required: true, dev: "node" }],
       "Block erzeugen", async (v, f) => {
@@ -875,12 +926,15 @@ async function newBlockPage() {
   );
 }
 
-async function settingsPage() {
+async function settingsPage(seq = routeSeq) {
   const st = await post("settings", {}), authority = (await api("status")).authority;
   const toggle = el("input", { type: "checkbox", role: "switch" });
   toggle.checked = st.update_check === true;
   toggle.disabled = !st.updates_configured;
-  toggle.addEventListener("change", async () => { await post("settings", { update_check: toggle.checked }); });
+  toggle.addEventListener("change", async () => {
+    try { await post("settings", { update_check: toggle.checked }); }
+    catch (e) { toggle.checked = !toggle.checked; updOut.replaceChildren(msg(false, "Fehler: " + e.message)); }
+  });
   const updOut = el("div", { class: "out", "aria-live": "polite" }), bkOut = el("div", { class: "out", "aria-live": "polite" });
   const checkBtn = el("button", {}, "Jetzt nach Updates suchen");
   checkBtn.disabled = !st.updates_configured;
@@ -897,7 +951,7 @@ async function settingsPage() {
     catch (e) { bkOut.replaceChildren(msg(false, "Fehler: " + e.message)); }
     finally { bkBtn.disabled = false; bkBtn.removeAttribute("aria-busy"); }
   });
-  view.replaceChildren(
+  paint(seq,
     pageHead("Einstellungen", "Entwicklermodus, externe Apps, Updates, Wiederherstellungswörter, Passwörter und Backup."),
     devSettings(authority),
     extSettings(),
@@ -914,8 +968,72 @@ async function settingsPage() {
     el("h2", {}, "Backup"),
     kv([["Datenordner", hashText(st.data_dir)], ["Backup-Ordner", hashText(st.backup_dir)]]),
     el("div", { class: "actions" }, bkBtn), bkOut,
+    restoreSettings(),
     autoBackupSettings(st),
   );
+}
+
+// Restore (D2, D6): check the folder first, show what it holds, then an explicit confirmation – a second one when
+// the backup belongs to another chain. The server renames current data to *.before-restore-<time>, never deletes it.
+function restoreSettings() {
+  const plan = el("div", { "aria-live": "polite" });
+  return el("section", { "aria-labelledby": "restore-h" }, el("h3", { id: "restore-h" }, "Aus Backup wiederherstellen"),
+    el("p", {}, "Ersetzt Blockchain, Wallets und Einstellungen durch ein Backup. Zuerst prüft die App das Backup, geändert wird erst nach deiner Bestätigung."),
+    form([{ name: "path", type: "text", label: "Backup-Ordner", required: true,
+      hint: "Vollständiger Pfad des Backup-Ordners, z. B. E:\\PrivChain-Backups\\privchain-backup-20261201-120000." }],
+    "Backup prüfen", async (v, f) => {
+      plan.replaceChildren();
+      const r = await post("restore/check", { path: v.path });
+      if (f.isConnected) plan.replaceChildren(restorePlan(v.path, r));
+      return r.ok ? "Backup geprüft. Details stehen unten." : msg(false, "Dieses Backup lässt sich nicht wiederherstellen.");
+    }), plan);
+}
+
+// r = /api/restore/check: {ok, errors, blocks, genesis, same_chain, contents, creator, has_onion, created}
+function restorePlan(path, r) {
+  const box = el("div", { class: "result" }, kv([
+    ["Blöcke", fmtNum(r.blocks)],
+    ["Genesis-Hash", r.genesis ? hashText(r.genesis) : "–"],
+    ["Dieselbe Blockchain", r.same_chain ? "ja" : verdict(false, "", "nein, eine andere Blockchain")],
+    ["Ersteller-Backup", r.creator ? "ja (mit Node-Schlüssel)" : "nein (Teilnehmer)"],
+    ["Onion-Adresse", r.has_onion ? "im Backup enthalten" : "nicht im Backup"],
+    ["Inhalt", r.contents.join(", ") || "–"],
+    ["Stand", r.created ? time(r.created) : "–"],
+  ]));
+  if (!r.ok) { box.append(el("pre", {}, r.errors.join("\n"))); return box; }
+  if (!r.same_chain) box.append(msg("warn", "Dieses Backup gehört zu einer anderen Blockchain als der jetzigen. Danach arbeitest du mit dieser anderen Blockchain."));
+  let onion = null;
+  if (r.creator && r.has_onion) { // D2: the onion identity only comes back from a creator backup
+    onion = el("input", { type: "checkbox", checked: "" });
+    box.append(el("label", { class: "check" }, onion, "Onion-Adresse des Erstellers wiederherstellen"),
+      msg("warn", "Teilnehmer erreichen den Ersteller unter dieser Adresse. Läuft der alte PC noch, schalte dort das Netzwerk aus – " +
+        "zwei Nodes mit derselben Onion-Adresse stören sich."));
+  }
+  const out = el("div", { class: "out", "aria-live": "polite" }), ask = el("div");
+  const start = el("button", { type: "button", class: "danger" }, "Wiederherstellen …");
+  const step = (text, label, next) => {
+    const yes = actionButton(label, "danger", out, next), no = el("button", { type: "button" }, "Abbrechen");
+    no.addEventListener("click", () => { ask.replaceChildren(); start.hidden = false; start.focus(); });
+    ask.replaceChildren(el("div", { class: "msg warn", role: "status" }, el("p", {}, text), el("div", { class: "actions" }, yes, no)));
+    no.focus();
+  };
+  const run = async () => {
+    const res = await post("restore", { path, confirm: true, confirm_other_chain: !r.same_chain, restore_onion: Boolean(onion && onion.checked) });
+    ask.replaceChildren();
+    out.replaceChildren(msg(true, "Wiederhergestellt: " + fmtNum(res.blocks) + " Blöcke. Das Netzwerk ist jetzt aus. Schalte es auf der Seite " +
+      "Netzwerk wieder ein, wenn du so weit bist. Deine bisherigen Daten sind nicht gelöscht, sondern umbenannt (*.before-restore-*): " +
+      ((res.kept_as || []).join(" · ") || "–")));
+  };
+  start.addEventListener("click", () => {
+    start.hidden = true;
+    const first = "Die aktuellen Daten werden in „…before-restore-<Zeit>“ umbenannt (nicht gelöscht) und durch das Backup ersetzt. " +
+      "Das Netzwerk wird ausgeschaltet. Fortfahren?";
+    if (r.same_chain) step(first, "Ja, wiederherstellen", run);
+    else step(first, "Weiter", async () => step("Zweite Bestätigung: Du ersetzt die jetzige Blockchain durch eine andere (Genesis " +
+      short(r.genesis) + "). Wirklich wiederherstellen?", "Ja, andere Blockchain wiederherstellen", run));
+  });
+  box.append(el("div", { class: "actions" }, start), ask, out);
+  return box;
 }
 
 function devSettings(authority) {
@@ -1070,7 +1188,7 @@ const dropIcon = () => {
   return svg;
 };
 
-async function filesPage() {
+async function filesPage(seq = routeSeq) {
   const input = el("input", { type: "file", id: "file" });
   const drop = el("label", { class: "drop", for: "file" }, dropIcon(),
     el("strong", {}, "Datei auswählen oder hierher ziehen"),
@@ -1112,12 +1230,13 @@ async function filesPage() {
   drop.addEventListener("dragover", (ev) => { ev.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (ev) => { ev.preventDefault(); drop.classList.remove("over"); handle(ev.dataTransfer.files[0]); });
-  view.replaceChildren(
+  const anchors = await anchorsOverview();
+  paint(seq,
     pageHead("Dateien notarisieren und prüfen", ""),
     el("p", {}, "Speichert den Fingerabdruck einer Datei in der Blockchain. Später kannst du prüfen, ob eine Datei seitdem unverändert ist. " +
       "Schon ein geändertes Zeichen ergibt einen völlig anderen Fingerabdruck."),
     drop, saltBox, out,
-    await anchorsOverview(),
+    anchors,
     el("h2", {}, "Hinweise"),
     el("ul", { class: "notes" },
       el("li", {}, "Die Blockchain speichert nur den Fingerabdruck, keinen Dateinamen, keine Größe, keinen Inhalt."),
@@ -1208,7 +1327,7 @@ async function anchorsOverview(running) {
   const box = el("div", {}, el("h2", {}, "Meine Verankerungen"), el("div", { class: "wrap" }, t));
   const open = res.anchors.filter((a) => !a.complete && !a.error).length;
   const poll = (until) => (otsPoll = setTimeout(async () => {
-    if (box.isConnected) box.replaceWith(await anchorsOverview(Date.now() < until ? until : 0).catch(() => box));
+    if (box.isConnected) box.replaceWith(await anchorsOverview(Date.now() < until ? until : 0).catch(() => box)); // keep the old list on error
   }, 15000));
   if (APP && open && running) {
     box.append(msg("info", "Läuft im Hintergrund, einzeln mit Pausen von 10 bis 60 Sekunden zwischen den Nachweisen. " +
@@ -1267,9 +1386,19 @@ function notaryResult(file, hash, res, salt) {
   box.append(msg("warn", "Diese Datei ist in genau dieser Form nicht notarisiert" +
     (salt ? " (auch nicht mit diesem Salt)." : ". Stammt die Notarisierung von einem anderen Node, gib oben den Salt aus dem Nachweis ein.")));
   if (APP) {
+    let again = false; // set only by "Trotzdem erneut notarisieren" after the server reported a duplicate
     box.append(form([{ name: "wallet_password", type: "password", label: "Wallet-Passwort", required: true, dev: "wallet" }],
       "Fingerabdruck notarisieren", async (v, f) => {
-        const r = await post("notarize", { sha256: hash, wallet_password: v.wallet_password });
+        let r;
+        try { r = await post("notarize", { sha256: hash, wallet_password: v.wallet_password, again }); }
+        catch (e) {
+          if (e.status !== 409 || !e.body || !e.body.existing) throw e;
+          const redo = el("button", { type: "button" }, "Trotzdem erneut notarisieren");
+          redo.addEventListener("click", () => { again = true; f.requestSubmit(); });
+          return el("div", { class: "msg warn", role: "status" }, el("p", {}, e.message), // existing: tx ids (I-A1)
+            el("p", {}, "Vorhandene Transaktion: ", ...e.body.existing.flatMap((id, i) => [i ? " · " : "", link("#/tx/" + id, short(id), "mono")])),
+            el("div", { class: "actions" }, redo));
+        } finally { again = false; }
         clearPasswords(f);
         return el("span", {}, "Notarisierung ", link("#/tx/" + r.id, short(r.id), "mono"), " kommt in den nächsten Block. · ",
           link("#/new-block", "Block erzeugen"), el("br"), "Salt: ", hashText(r.salt),
@@ -1294,7 +1423,10 @@ async function startupUpdate() {
   if (!st.updates_configured) return;
   if (st.update_check === undefined || st.update_check === null) {
     const yes = el("button", { class: "primary" }, "Ja, nach Updates suchen"), no = el("button", {}, "Nein");
-    const done = async (v) => { await post("settings", { update_check: v }); banner.hidden = true; if (v) startupUpdate(); };
+    const done = async (v) => {
+      try { await post("settings", { update_check: v }); banner.hidden = true; if (v) await startupUpdate(); }
+      catch (e) { banner.replaceChildren(msg(false, "Fehler: " + e.message), closeBanner()); }
+    };
     yes.addEventListener("click", () => done(true)); no.addEventListener("click", () => done(false));
     banner.replaceChildren(el("span", {}, "Soll PrivChain beim Start bei GitHub nach Updates suchen? Du kannst das jederzeit in den Einstellungen ändern."), yes, no);
     banner.hidden = false;
@@ -1302,7 +1434,7 @@ async function startupUpdate() {
     try {
       const u = await post("update/check");
       if (u.available) { banner.replaceChildren(updateInfo(u), closeBanner()); banner.hidden = false; }
-    } catch { /* offline: stay silent */ }
+    } catch { /* intentionally silent: offline at start is normal; the settings page shows errors on demand */ }
   }
 }
 
@@ -1467,17 +1599,17 @@ function statusRow(kind, word, text, href, label) {
   return row;
 }
 
-async function dashboard() {
+async function dashboard(seq = routeSeq) {
   const s = await api("status");
   if (!s.initialized) {
-    if (APP) return setupPage();
-    view.replaceChildren(el("h1", {}, "Noch keine Blockchain"), el("p", {}, "Führe zuerst „privchain init“ aus."));
+    if (APP) return setupPage(seq);
+    paint(seq, el("h1", {}, "Noch keine Blockchain"), el("p", {}, "Führe zuerst „privchain init“ aus."));
     return;
   }
   const list = await api("blocks?limit=15");
   const n = s.network, net = { "local-only": "nur lokal", tor: "Tor", "local-test": "Test (lokal)" }[n.mode] + " · " +
     n.nodes + (n.nodes === 1 ? " Node" : " Nodes");
-  const overall = el("li", {}, el("span", { class: "pill" }, "Prüfung"), el("span", { class: "text" }, "Wird geprüft …"));
+  let overall = el("li", {}, el("span", { class: "pill" }, "Prüfung"), el("span", { class: "text" }, "Wird geprüft …"));
   const rows = el("ul", { class: "status-rows", "aria-live": "polite" }, overall);
   const p = s.pending;
   rows.append(!p ? statusRow("ok", "Nichts ausstehend", "Alle Transaktionen stehen in Blöcken.")
@@ -1496,14 +1628,14 @@ async function dashboard() {
         : !st.auto_backup_dir ? statusRow("warn", "Backup aus", "Kein Zielordner für automatische Backups eingestellt.", "#/settings", "Backup einrichten")
         : st.last_auto_backup ? statusRow(old ? "warn" : "ok", "Backup", "Letztes automatisches Backup: " + time(st.last_auto_backup) + ".")
         : statusRow("", "Backup", "Noch kein automatisches Backup."));
-    }).catch(() => {});
+    }).catch(() => {}); // silent: the backup row is optional, Settings shows the full state
   }
   const strip = el("section", { class: "status-strip", "aria-labelledby": "state-h" }, el("h2", { id: "state-h", class: "sr-only" }, "Zustand"), rows);
   const integrityDetail = el("span", {}, "wird geprüft …");
   const errors = el("div");
   const blockview = el("section", { id: "blockview", class: "card", "aria-labelledby": "blockview-h" });
   try { await refreshBlockView(blockview); }
-  catch { blockview.replaceChildren(el("h2", { id: "blockview-h" }, "Letzte Blöcke"), el("p", { class: "hint" }, "Blockansicht nicht verfügbar.")); }
+  catch (e) { blockview.replaceChildren(el("h2", { id: "blockview-h" }, "Letzte Blöcke"), el("p", { class: "hint" }, "Blockansicht nicht verfügbar: " + e.message)); }
   const older = list.blocks.length && list.blocks[list.blocks.length - 1].height > 0
     ? el("p", {}, link("#/blocks/" + list.blocks[list.blocks.length - 1].height, "Ältere Blöcke")) : "";
   const details = el("details", {}, el("summary", {}, "Technische Details"),
@@ -1520,11 +1652,13 @@ async function dashboard() {
       ["Version", s.version],
     ]),
     el("h2", {}, "Neueste Blöcke"), blockTable(list.blocks), older);
-  view.replaceChildren(
+  const fullOut = el("div", { class: "out", "aria-live": "polite" });
+  if (!paint(seq,
     el("div", { class: "page-head" }, el("div", {}, el("h1", {}, "Übersicht"),
       el("p", { class: "lead" }, "Prüfstatus, ausstehende Transaktionen und letzte Blöcke.")),
       APP ? el("div", { class: "actions" }, link("#/new-tx", "Neue Transaktion", "btn")) : ""),
     strip,
+    fullOut,
     errors,
     blockview,
     el("div", { class: "grid stats" },
@@ -1533,20 +1667,43 @@ async function dashboard() {
       card("Ausstehend", fmtNum(s.pending)),
       card("Letzter Block", s.latest ? time(s.latest.timestamp) : "–", true)),
     details,
-  );
+  )) return;
   // Light refresh while the dashboard is shown: 2 requests + 1 per new block (types are cached by hash).
   clearInterval(bvTimer);
   bvTimer = setInterval(() => {
     if (!blockview.isConnected) return clearInterval(bvTimer);
-    if (!document.hidden) refreshBlockView(blockview).catch(() => {});
+    if (!document.hidden) refreshBlockView(blockview).catch(() => {}); // silent: keeps the last view, retried in 15 s
   }, 15000);
-  const v = await api("validate");
-  const ok = v.ok && s.database.integrity === "ok" && (!s.genesis_pinned || s.genesis_pinned === s.genesis_hash);
-  overall.replaceWith(ok ? statusRow("ok", "In Ordnung", "Alle " + v.blocks_checked + " Blöcke und die Datenbank geprüft.")
-    : statusRow("bad", "Problem", "Prüfung fehlgeschlagen. Details unter „Technische Details“."));
-  integrityDetail.replaceChildren(verdict(v.ok, "gültig (" + v.blocks_checked + " Blöcke geprüft)", "UNGÜLTIG"));
-  strip.classList.add(ok ? "good" : "problem");
-  if (!v.ok) { details.open = true; errors.replaceChildren(el("h2", {}, "Gefundene Probleme"), el("pre", {}, v.errors.join("\n"))); }
+  // Integrity: the cached result (D4) right away; "Vollständig prüfen" re-verifies every block (/api/validate?full=1).
+  const fullBtn = el("button", { type: "button" }, "Vollständig prüfen");
+  const showValidation = (v) => {
+    const ok = v.ok && s.database.integrity === "ok" && (!s.genesis_pinned || s.genesis_pinned === s.genesis_hash);
+    const row = ok ? statusRow("ok", "In Ordnung", "Alle " + v.blocks_checked + " Blöcke und die Datenbank geprüft.")
+      : statusRow("bad", "Problem", "Prüfung fehlgeschlagen. Details unter „Technische Details“.");
+    row.append(el("span", { class: "hint" }, v.full_checked_at ? "Zuletzt vollständig geprüft: " + time(v.full_checked_at)
+      : "Noch nicht vollständig geprüft."), fullBtn);
+    overall.replaceWith(row); overall = row;
+    integrityDetail.replaceChildren(verdict(v.ok, "gültig (" + v.blocks_checked + " Blöcke geprüft)", "UNGÜLTIG"));
+    strip.classList.remove("good", "problem"); strip.classList.add(ok ? "good" : "problem");
+    if (!v.ok) { details.open = true; errors.replaceChildren(el("h2", {}, "Gefundene Probleme"), el("pre", {}, v.errors.join("\n"))); }
+    else errors.replaceChildren();
+  };
+  fullBtn.addEventListener("click", async () => {
+    fullBtn.disabled = true; fullBtn.setAttribute("aria-busy", "true");
+    fullOut.replaceChildren(msg("info", "Prüfe alle Blöcke vollständig … Bei vielen Blöcken dauert das eine Weile."));
+    try {
+      const v = await api("validate?full=1");
+      showValidation({ full_checked_at: Date.now() / 1000, ...v });
+      fullOut.replaceChildren(msg(v.ok, v.ok ? "Vollständige Prüfung abgeschlossen: alle " + v.blocks_checked + " Blöcke gültig."
+        : "Vollständige Prüfung abgeschlossen: Probleme gefunden, siehe unten."));
+    } catch (e) { fullOut.replaceChildren(msg(false, "Fehler: " + e.message)); }
+    finally { fullBtn.disabled = false; fullBtn.removeAttribute("aria-busy"); }
+  });
+  try { showValidation(await api("validate")); }
+  catch (e) {
+    const row = statusRow("bad", "Fehler", "Prüfung nicht möglich: " + e.message);
+    row.append(fullBtn); overall.replaceWith(row); overall = row;
+  }
 }
 
 function blockTable(blocks) {
@@ -1558,14 +1715,14 @@ function blockTable(blocks) {
   return el("div", { class: "wrap" }, t);
 }
 
-async function blocksPage(before) {
+async function blocksPage(before, seq = routeSeq) {
   const list = await api("blocks?limit=50&before=" + before);
-  view.replaceChildren(pageHead("Blöcke unter Höhe " + before, "Neueste zuerst. Ein Klick öffnet den Block."), blockTable(list.blocks));
   const last = list.blocks[list.blocks.length - 1];
-  if (last && last.height > 0) view.append(el("div", { class: "actions" }, link("#/blocks/" + last.height, "Ältere Blöcke", "btn")));
+  paint(seq, pageHead("Blöcke unter Höhe " + before, "Neueste zuerst. Ein Klick öffnet den Block."), blockTable(list.blocks),
+    last && last.height > 0 ? el("div", { class: "actions" }, link("#/blocks/" + last.height, "Ältere Blöcke", "btn")) : "");
 }
 
-async function blockPage(ref) {
+async function blockPage(ref, seq = routeSeq) {
   const [b, st] = await Promise.all([api("block/" + ref), api("status")]), h = b.header;
   const txs = el("table", {}, thead("Art", "Zeit", "ID"));
   for (const t of b.txs) txs.append(el("tr", {}, el("td", {}, txType(t.type)), el("td", {}, time(t.timestamp)),
@@ -1573,7 +1730,7 @@ async function blockPage(ref) {
   const nav = [];
   if (h.height > 0) nav.push(link("#/block/" + (h.height - 1), "Vorheriger: Block " + (h.height - 1), "btn"));
   if (h.height < st.height) nav.push(link("#/block/" + (h.height + 1), "Nächster: Block " + (h.height + 1), "btn"));
-  view.replaceChildren(
+  paint(seq,
     pageHead(h.height === 0 ? "Genesis-Block" : "Block " + h.height,
       "Erstellt am " + time(h.timestamp) + " · " + (h.tx_count === 1 ? "1 Transaktion" : h.tx_count + " Transaktionen"), ...nav),
     el("h2", {}, "Übersicht"),
@@ -1594,9 +1751,9 @@ async function blockPage(ref) {
   );
 }
 
-async function txPage(id) {
+async function txPage(id, seq = routeSeq) {
   const r = await api("tx/" + id), t = r.tx, confirmed = r.status === "confirmed";
-  view.replaceChildren(
+  paint(seq,
     pageHead(txType(t.type), "Transaktion · " + (confirmed ? "bestätigt in Block " + r.block_height : "ausstehend bis zum nächsten Block")),
     el("h2", {}, "Übersicht"),
     kv([
@@ -1639,6 +1796,7 @@ async function txPage(id) {
 }
 
 async function route(ev) {
+  const seq = ++routeSeq;
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   for (const a of document.querySelectorAll("#appnav a")) {
     if (a.getAttribute("href") === "#/" + parts[0]) a.setAttribute("aria-current", "page");
@@ -1647,30 +1805,39 @@ async function route(ev) {
   if (ev) setMenu(false, false);
   clearInterval(bvTimer); stopScan();
   document.body.classList.remove("setup");
-  if (APP) await refreshDev();
-  if (APP) api("status").then((s) => {
-    const b = document.getElementById("pending-badge");
-    b.hidden = !s.pending; b.replaceChildren(String(s.pending), el("span", { class: "sr-only" }, " ausstehend"));
-    if (s.network) setFoot(s.network);
-  }).catch(() => {});
+  let st = null;
+  if (APP) {
+    await refreshDev();
+    if (seq !== routeSeq) return;
+    try { st = await api("status"); } catch { /* silent: badge/footer only, the page below reports its own errors */ }
+    if (seq !== routeSeq) return;
+    if (st) {
+      const b = document.getElementById("pending-badge");
+      b.hidden = !st.pending; b.replaceChildren(String(st.pending), el("span", { class: "sr-only" }, " ausstehend"));
+      if (st.network) setFoot(st.network);
+    }
+  }
   try {
-    if (parts[0] === "block" && parts[1]) await blockPage(parts[1]);
-    else if (parts[0] === "blocks" && parts[1]) await blocksPage(parts[1]);
-    else if (parts[0] === "tx" && parts[1]) await txPage(parts[1]);
-    else if (parts[0] === "files") await filesPage();
-    else if (parts[0] === "tokens") await tokensPage();
-    else if (APP && parts[0] === "certs") await certsPage();
-    else if (APP && parts[0] === "network") await networkPage();
-    else if (parts[0] === "address" && parts[1]) await addressPage(parts[1]);
-    else if (APP && parts[0] === "new-tx") newTxPage();
-    else if (APP && parts[0] === "new-block") await newBlockPage();
-    else if (APP && parts[0] === "settings") await settingsPage();
-    else await dashboard();
+    if (st && st.join_pending) joinPage(seq, st.join_pending); // every page load while the join is unconfirmed
+    else if (parts[0] === "block" && parts[1]) await blockPage(parts[1], seq);
+    else if (parts[0] === "blocks" && parts[1]) await blocksPage(parts[1], seq);
+    else if (parts[0] === "tx" && parts[1]) await txPage(parts[1], seq);
+    else if (parts[0] === "files") await filesPage(seq);
+    else if (parts[0] === "tokens") await tokensPage(seq);
+    else if (APP && parts[0] === "certs") await certsPage(seq);
+    else if (APP && parts[0] === "network") await networkPage(seq);
+    else if (parts[0] === "address" && parts[1]) await addressPage(parts[1], seq);
+    else if (APP && parts[0] === "new-tx") newTxPage(seq);
+    else if (APP && parts[0] === "new-block") await newBlockPage(seq);
+    else if (APP && parts[0] === "settings") await settingsPage(seq);
+    else await dashboard(seq);
   } catch (e) {
-    view.replaceChildren(pageHead("Nicht gefunden"), msg(false, String(e.message)),
-      el("p", { class: "hint" }, "Gib in der Suche eine Blockhöhe (z. B. 7), einen 64-stelligen Hash oder eine Adresse (pc1…) ein."),
+    const missing = e.status === 404 || e.status === 400; // unknown or malformed block/tx/address
+    paint(seq, pageHead(missing ? "Nicht gefunden" : "Fehler"), msg(false, String(e.message)),
+      missing ? el("p", { class: "hint" }, "Gib in der Suche eine Blockhöhe (z. B. 7), einen 64-stelligen Hash oder eine Adresse (pc1…) ein.") : "",
       el("div", { class: "actions" }, link("#/", "Zur Übersicht", "btn")));
   }
+  if (seq !== routeSeq) return; // title and focus belong to the page that is shown now
   const h1 = view.querySelector("h1");
   if (h1) document.title = h1.textContent + " – PrivChain";
   if (ev && h1) { h1.tabIndex = -1; h1.focus(); }
@@ -1684,7 +1851,7 @@ document.getElementById("search").addEventListener("submit", async (ev) => {
   if (/^pc1[0-9a-f]{40}$/.test(q)) location.hash = "#/address/" + q;
   else if (/^\d+$/.test(q)) location.hash = "#/block/" + q;
   else if (/^[0-9a-f]{64}$/.test(q)) {
-    try { await api("tx/" + q); location.hash = "#/tx/" + q; } catch { location.hash = "#/block/" + q; }
+    try { await api("tx/" + q); location.hash = "#/tx/" + q; } catch { location.hash = "#/block/" + q; } // not a tx: the block page reports "not found" itself
   } else {
     smsg.textContent = "Nicht erkannt. Gib eine Blockhöhe (z. B. 7), einen 64-stelligen Hash oder eine Adresse (pc1…) ein.";
     qi.setAttribute("aria-invalid", "true"); qi.setAttribute("aria-describedby", "search-msg");
@@ -1695,4 +1862,4 @@ document.getElementById("q").addEventListener("input", () => {
 });
 window.addEventListener("hashchange", route);
 route();
-startupUpdate();
+startupUpdate().catch(() => {}); // silent like the update check itself: no banner when settings cannot be read at start

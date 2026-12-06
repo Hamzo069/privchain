@@ -169,6 +169,12 @@ body.setup .topbar { display: flex; align-items: center; height: var(--topbar-h)
 #banner details { margin: 0; flex-basis: 100%; order: 3; }
 #banner button { min-height: 32px; padding: var(--sp-1) var(--sp-3); font-size: var(--fs-sm); }
 .banner-close { margin-left: auto; align-self: flex-start; }
+/* Fallback for errors no page caught (unhandled promise rejection): fixed, dismissible */
+.alert { position: fixed; z-index: 60; left: 50%; bottom: var(--sp-4); transform: translateX(-50%); width: min(560px, calc(100% - 2 * var(--sp-4)));
+         display: flex; gap: var(--sp-3); align-items: center; padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); font-weight: 500;
+         color: var(--danger); background: var(--surface); border: 1px solid var(--danger); border-radius: var(--r-lg); box-shadow: var(--shadow); }
+.alert > span { flex: 1 1 0; }
+.counter { text-align: right; }
 @media (max-width: 899px) { #banner { width: calc(100% - 2 * var(--sp-4)); } }
 
 /* --- Buttons --------------------------------------------------------------------------- */
