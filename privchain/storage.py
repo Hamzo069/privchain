@@ -48,15 +48,20 @@ class SQLiteStorage:
         else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(self.path)
-            self.db.execute("PRAGMA synchronous=FULL")
-        self.db.execute("PRAGMA foreign_keys=ON")
         self.readonly = readonly
         self._batch = False
-        if not readonly:
-            self.migrate()
-        elif self.schema_version() > SCHEMA_VERSION:
-            # older schemas stay readable (e.g. validating an old backup); writers migrate them
-            raise StorageError("Die Datenbank stammt von einer neueren PrivChain-Version.")
+        try:
+            if not readonly:
+                self.db.execute("PRAGMA synchronous=FULL")
+            self.db.execute("PRAGMA foreign_keys=ON")
+            if not readonly:
+                self.migrate()
+            elif self.schema_version() > SCHEMA_VERSION:
+                # older schemas stay readable (e.g. validating an old backup); writers migrate them
+                raise StorageError("Die Datenbank stammt von einer neueren PrivChain-Version.")
+        except BaseException:
+            self.db.close()  # a broken file must not stay locked (Windows)
+            raise
 
     # -- schema --------------------------------------------------------------
     def schema_version(self) -> int:

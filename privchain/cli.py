@@ -17,6 +17,7 @@ from . import node, notary
 from .p2p import PeerError
 from .node import DataDir
 from .anchor import AnchorError
+from .backup import RestoreError
 from .storage import SQLiteStorage, StorageError
 from .wallet import Wallet, WalletError, show_words
 
@@ -101,8 +102,8 @@ def cmd_status(dd: DataDir, a):
 def cmd_tx_add(dd: DataDir, a):
     chain = open_chain(dd)
     text = Path(a.file).read_text(encoding="utf-8") if a.file else a.text
-    if not text:
-        raise CliError("--text oder --file angeben.")
+    if not text or not text.strip():
+        raise CliError("--text oder --file angeben (nicht nur Leerzeichen).")
     payload = {"text": text}
     if a.encrypt:
         passphrase = getpass.getpass("Passphrase für den Inhalt (nur an die vorgesehenen Leser weitergeben): ")
@@ -340,7 +341,7 @@ def cmd_restore(dd: DataDir, a):
               "zwei Nodes mit derselben Onion-Adresse stören sich.")
     if not a.yes and not _confirm("Wiederherstellen?"):
         raise CliError("Abgebrochen – nichts verändert.")
-    if not info["same_chain"]:  # D6: allowed, but only after a second, explicit confirmation
+    if dd.initialized and not info["same_chain"]:  # D6: allowed, but only after a second, explicit confirmation
         print(f"ACHTUNG: Das Backup gehört zu einer ANDEREN Blockchain (Genesis {info['genesis']}).")
         if not (a.other_chain or (not a.yes and _confirm("Wirklich zu dieser anderen Blockchain wechseln?"))):
             raise CliError("Abgebrochen – nichts verändert. Ohne Rückfrage geht das nur mit --other-chain.")
@@ -524,12 +525,21 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+# writers refused while a join waits for the genesis confirmation (same gate as the app)
+_WRITES = {cmd_tx_add, cmd_notarize, cmd_token, cmd_cert_issue, cmd_cert_revoke, cmd_block_create,
+           cmd_anchor, cmd_anchor_update, cmd_restore}
+
+
 def main(argv=None) -> int:
     a = build_parser().parse_args(argv)
     try:
-        return a.fn(DataDir(a.data_dir), a) or 0
+        dd = DataDir(a.data_dir)
+        if dd.join_pending and a.fn in _WRITES and getattr(a, "sub", "") not in ("balance", "receive"):
+            raise CliError("Beitritt noch nicht bestätigt: Prüfe den Genesis-Hash in der App und bestätige ihn "
+                           "(oder brich den Beitritt ab), dann geht das wieder.")
+        return a.fn(dd, a) or 0
     except (CliError, ValidationError, WalletError, StorageError, CryptoError, txm.TxError, AnchorError,
-            PeerError, sqlite3.Error, ValueError) as e:
+            PeerError, RestoreError, sqlite3.Error, ValueError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
     except FileNotFoundError as e:

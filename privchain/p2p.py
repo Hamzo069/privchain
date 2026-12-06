@@ -347,22 +347,31 @@ def _encode(obj) -> bytes:
 
 
 # -- sync ------------------------------------------------------------------------------------
+def _open_same(dd: DataDir, genesis) -> SQLiteStorage:
+    """Open chain.db for sync only if it is still the chain the sync started on. A stop() that timed out
+    must not let an old sync recreate an empty chain.db after join_cancel or write into a restored chain."""
+    if not dd.db.exists() or dd.config().get("genesis_hash") != genesis:
+        raise PeerError("Daten wurden während des Abgleichs ersetzt – Abgleich abgebrochen.")
+    return SQLiteStorage(dd.db)
+
+
 def sync(dd: DataDir, lock, peer: Peer) -> dict:
     """Pull missing blocks from `peer` (pending transactions are relayed separately, see relay.py).
     Network I/O happens outside `lock`; only appending blocks holds it."""
     info = peer.info()
-    if info.get("genesis") != dd.config().get("genesis_hash"):
+    genesis = dd.config().get("genesis_hash")
+    if info.get("genesis") != genesis:
         raise PeerError("Peer nutzt eine andere Blockchain (Genesis-Block passt nicht).")
     received = 0
     while True:
         with lock:
-            s = SQLiteStorage(dd.db)
+            s = _open_same(dd, genesis)
             ours = s.height()
             s.close()
         if not isinstance(info.get("height"), int) or info["height"] <= ours:
             if isinstance(info.get("height"), int) and isinstance(info.get("tip"), str) and info["height"] >= 0:
                 with lock:
-                    s = SQLiteStorage(dd.db)
+                    s = _open_same(dd, genesis)
                     mine = s.get_block(info["height"])
                     s.close()
                 if mine and mine["hash"] != info["tip"]:
@@ -370,7 +379,7 @@ def sync(dd: DataDir, lock, peer: Peer) -> dict:
             break
         batch = peer.blocks(ours + 1)
         with lock:
-            s = SQLiteStorage(dd.db)
+            s = _open_same(dd, genesis)
             try:
                 chain = Blockchain(s)
                 st = chain.state()  # once per batch: accept_block advances it, no chain replay per block
@@ -393,7 +402,7 @@ def sync(dd: DataDir, lock, peer: Peer) -> dict:
             finally:
                 s.close()
     with lock:
-        s = SQLiteStorage(dd.db)
+        s = _open_same(dd, genesis)
         height = s.height()
         s.close()
     # own pending txs are sent by relay.Relay, one by one with delay and own circuit; "sent" stays for old callers

@@ -113,7 +113,9 @@ def restore(dd: DataDir, src, restore_onion: bool) -> dict:
         cfg = dd.config()
     cfg.update(genesis_hash=rep["genesis"], network_enabled=False)
     # SQLite rollback journal belongs to the old DB: set it aside together with it
-    aside = names + [CONFIG_FILE, DB_FILE + "-journal"]
+    # a folder backup replaces the whole set: an old node.wallet etc. not in the backup must not stay behind
+    keep = [n for n in BACKUP_FILES + BACKUP_DIRS if n != ONION_DIR or onion] if src.is_dir() else names + [CONFIG_FILE]
+    aside = keep + [DB_FILE + "-journal"]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     moved, created = [], []
     lock = filelock.locked(dd.config_path, timeout=10) if filelock else contextlib.nullcontext()
