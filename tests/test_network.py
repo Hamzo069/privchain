@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from privchain import crypto, node, p2p, tokens
+from privchain import crypto, node, p2p, relay, tokens
 from privchain import tx as txm
 from privchain.chain import Blockchain
 from privchain.explorer import WriteApi
@@ -139,8 +139,10 @@ class TwoNodesTest(unittest.TestCase):
         # B sends back; the transaction travels to A on the next sync and A includes it
         to_a = self.call(self.wa, "/api/token/receive", {"wallet_password": "walletpass1"})[1]["address"]
         self.call(self.wb, "/api/token/send", {"symbol": "PUNKT", "to": to_a, "amount": 15, "wallet_password": "walletpass2"})
-        status = self.call(self.wb, "/api/net/sync")[1]
-        self.assertEqual(status["peers"][0]["sent"], 1)
+        with mock.patch.object(relay, "RELAY_DELAY", (0, 0)):  # the background relay may run the round itself
+            self.call(self.wb, "/api/net/sync")  # pulls only and wakes the relay
+            self.nb.relay.relay_once(delay=0)
+        self.assertEqual(self.nb.status()["peers"][0]["sent"], 1)
         self.block_a()
         self.call(self.wb, "/api/net/sync")
         bal = self.call(self.wb, "/api/token/balances", {"wallet_password": "walletpass2"})[1]["tokens"]

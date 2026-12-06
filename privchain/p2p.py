@@ -56,7 +56,7 @@ LOOPBACK = re.compile(r"^127\.0\.0\.1:(\d{1,5})$")
 
 
 class PeerError(Exception):
-    pass
+    status: int | None = None  # HTTP status when the peer answered with an error, else None (not reachable)
 
 
 class ForkConflict(PeerError):
@@ -147,7 +147,9 @@ class Peer:
         except (ValueError, RecursionError):
             raise PeerError("Peer hat ungültige Daten gesendet.") from None
         if r.status != 200:
-            raise PeerError(f"Peer hat abgelehnt: {obj.get('error', r.status) if isinstance(obj, dict) else r.status}")
+            e = PeerError(f"Peer hat abgelehnt: {obj.get('error', r.status) if isinstance(obj, dict) else r.status}")
+            e.status = r.status
+            raise e
         if not isinstance(obj, dict):
             raise PeerError("Peer hat ungültige Daten gesendet.")
         return obj
@@ -346,7 +348,7 @@ def _encode(obj) -> bytes:
 
 # -- sync ------------------------------------------------------------------------------------
 def sync(dd: DataDir, lock, peer: Peer) -> dict:
-    """Pull missing blocks from `peer` and push our pending transactions to it.
+    """Pull missing blocks from `peer` (pending transactions are relayed separately, see relay.py).
     Network I/O happens outside `lock`; only appending blocks holds it."""
     info = peer.info()
     if info.get("genesis") != dd.config().get("genesis_hash"):
@@ -390,16 +392,10 @@ def sync(dd: DataDir, lock, peer: Peer) -> dict:
                 s.close()
     with lock:
         s = SQLiteStorage(dd.db)
-        pending, height = s.mempool(), s.height()
+        height = s.height()
         s.close()
-    sent = 0
-    for t in pending:
-        try:
-            peer.send_tx(t)
-            sent += 1
-        except PeerError:
-            pass  # peer may already have it in a block or reject it; never fatal
-    return {"received": received, "sent": sent, "peer_height": info["height"], "our_height": height}
+    # own pending txs are sent by relay.Relay, one by one with delay and own circuit; "sent" stays for old callers
+    return {"received": received, "sent": 0, "peer_height": info["height"], "our_height": height}
 
 
 def _fork(height: int) -> ForkConflict:

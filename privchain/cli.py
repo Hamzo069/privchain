@@ -157,13 +157,12 @@ def cmd_anchor_update(dd: DataDir, a):
     store = anchor.AnchorStore(dd.ots)
     if not store.all():
         print("Keine verankerten Dateien.")
-    for h in store.all():
-        data = store.get(h)
-        if not anchor.info(data)["complete"]:
-            data, changed = anchor.upgrade(data)
-            if changed:
-                store.put(h, data)
-        i = anchor.info(data)
+        return
+    if dd.config().get("network_enabled"):  # the CLI has no Tor; never fall back to a direct connection (U8)
+        raise CliError("Netzwerk ist eingeschaltet: Nachweise in der App aktualisieren (über Tor) "
+                       "oder das Netzwerk ausschalten, dann direkt hier.")
+    print("Nachweise werden einzeln mit Pausen abgefragt – das dauert etwas.")
+    for h, i in zip(store.all(), anchor.refresh_all(store)):
         state = f"in Bitcoin-Block {', '.join(map(str, i['bitcoin_heights']))}" if i["complete"] else "ausstehend"
         print(f"{h}  {state}  {store.path(h)}")
 

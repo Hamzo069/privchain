@@ -13,15 +13,23 @@ Verification (`verify_bitcoin`, on explicit request only): the Bitcoin block hea
 from two independent explorers, which must return the identical header; its hash must match,
 it must carry real proof-of-work above a high floor, and its Merkle root must equal the value
 the proof computes. The explorers see the IP address and the block height asked for.
+
+"Update all" (`refresh_all`) asks for one proof at a time with a random OTS_DELAY in between, so a calendar
+cannot link a user's proofs by timing. With the P2P network on, calendars are reached only over Tor
+(`TorCalendar`, own circuit per request) - never silently direct. With the network off: direct, as before.
 """
 import hashlib
+import http.client
 import json
 import os
+import secrets
 import ssl
+import threading
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
-from opentimestamps.calendar import RemoteCalendar
+from opentimestamps.calendar import RemoteCalendar, _read_timestamp  # shortcut: private helper, pinned lib
 from opentimestamps.core.notary import BitcoinBlockHeaderAttestation, PendingAttestation
 from opentimestamps.core.op import OpAppend, OpSHA256
 from opentimestamps.core.serialize import BytesDeserializationContext, BytesSerializationContext
@@ -39,6 +47,7 @@ EXPLORERS = ("https://blockstream.info/api", "https://mempool.space/api")
 # Every block with an OpenTimestamps attestation (2016+) has a target far below 2^188, so a forged
 # header that passes would need >= 2^68 hashes of work - on top of fooling both explorers over TLS.
 MAX_TARGET = 2 ** 188
+OTS_DELAY = (10, 60)  # seconds, uniform, between two proofs in "update all"
 
 
 class AnchorError(Exception):
@@ -47,6 +56,46 @@ class AnchorError(Exception):
 
 def _calendar(url: str) -> RemoteCalendar:
     return RemoteCalendar(url, user_agent=USER_AGENT)
+
+
+class TorCalendar:
+    """Same interface as RemoteCalendar, but each request goes over Tor on its own circuit (fresh SOCKS auth)."""
+
+    def __init__(self, url: str, socks_port: int):
+        u = urlparse(url)
+        if u.scheme != "https" or not u.hostname:
+            raise AnchorError("URL ohne HTTPS abgelehnt.")
+        self.host, self.base, self.socks_port = u.hostname, u.path.rstrip("/"), socks_port
+
+    def _request(self, method: str, path: str, msg: bytes, body: bytes | None, timeout) -> Timestamp:
+        from .p2p import socks5_connect  # late: p2p pulls in the chain modules
+        sock = socks5_connect(self.socks_port, self.host, 443, timeout=timeout or TIMEOUT,
+                              isolation=secrets.token_hex(8))
+        conn = http.client.HTTPConnection(self.host, 443, timeout=timeout or TIMEOUT)
+        try:
+            conn.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
+            conn.request(method, self.base + path, body=body,
+                         headers={"Accept": "application/vnd.opentimestamps.v1", "User-Agent": USER_AGENT})
+            r = conn.getresponse()
+            if r.status == 404:
+                raise KeyError("not found")
+            if r.status != 200:
+                raise AnchorError(f"Kalender antwortet mit {r.status}.")
+            return _read_timestamp(r, msg)
+        finally:
+            conn.close()
+            sock.close()
+
+    def submit(self, digest: bytes, timeout=None) -> Timestamp:
+        return self._request("POST", "/digest", digest, digest, timeout)
+
+    def get_timestamp(self, commitment: bytes, timeout=None) -> Timestamp:
+        return self._request("GET", "/timestamp/" + commitment.hex(), commitment, None, timeout)
+
+
+def calendar_for(socks_port: int | None):
+    """Calendar factory for stamp()/upgrade(): over Tor when a SOCKS port is given, else direct (None)."""
+    return (lambda url: TorCalendar(url, socks_port)) if socks_port else None
 
 
 def _serialize(f: DetachedTimestampFile) -> bytes:
@@ -166,6 +215,29 @@ def verify_bitcoin(data: bytes, get=None) -> dict:
             return {"verified": True, "height": att.height, "time": int.from_bytes(header[68:72], "little"),
                     "sources": sources}
     raise AnchorError("Nachweis hat noch keine Bitcoin-Bestätigung.")
+
+
+def refresh_all(store: "AnchorStore", socks_port: int | None = None, delay: float | None = None,
+                stop: threading.Event | None = None) -> list[dict]:
+    """"Update all": pending proofs one by one, a random OTS_DELAY (or `delay`) between two requests,
+    over Tor when `socks_port` is given. Returns info() of every proof (stops early when `stop` is set)."""
+    stop, calendar, asked, result = stop or threading.Event(), calendar_for(socks_port), False, []
+    for h in store.all():
+        data = store.get(h)
+        if not info(data)["complete"]:
+            if asked and stop.wait(random_delay(OTS_DELAY) if delay is None else delay):
+                break
+            asked = True
+            data, changed = upgrade(data, calendar)
+            if changed:
+                store.put(h, data)
+        result.append(info(data))
+    return result
+
+
+def random_delay(bounds: tuple[int, int]) -> float:
+    lo, hi = bounds
+    return lo + secrets.randbelow((hi - lo) * 1000 + 1) / 1000
 
 
 class AnchorStore:
