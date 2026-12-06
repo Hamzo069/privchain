@@ -12,9 +12,9 @@ import hmac
 import json
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
-from . import __version__, certs
+from . import __version__, certs, notary
 from .chain import Blockchain
 from .explorer import MAX_BODY, LocalServer, SECURITY_HEADERS, ValidationError, _str, anchor_info
 from .storage import SQLiteStorage
@@ -43,6 +43,8 @@ class ExtApi:
         return hmac.compare_digest(key_hash(header[len("Bearer "):]), stored)
 
     def handle(self, method: str, path: str, auth: str, body: dict):
+        url = urlparse(path)
+        path = url.path
         with self.w.lock:  # auth inside the lock: a key deleted meanwhile is refused
             if not self.authorized(auth):
                 return 401, {"error": "unauthorized"}
@@ -52,7 +54,7 @@ class ExtApi:
                      ("POST", "/ext/v1/notarize"): self.notarize}.get((method, path))
             m = re.fullmatch(r"/ext/v1/notary/([0-9a-f]{64})", path)
             if method == "GET" and m:
-                route, body = self.notary, {"sha256": m.group(1)}
+                route, body = self.notary, {"sha256": m.group(1), "salt": parse_qs(url.query).get("salt", [None])[0]}
             if route is None:
                 return 404, {"error": "Nicht gefunden."}
             try:
@@ -115,7 +117,7 @@ class ExtApi:
             s = SQLiteStorage(self.dd.db, readonly=True)
             try:
                 records = [(t, h, s.get_block(h)["header"]["timestamp"] if h is not None else None)
-                           for t, h in s.find_digest(sha)]
+                           for t, h in notary.lookup(s, self.dd.notary, sha, b.get("salt"))]
             finally:
                 s.close()
         confirmed = [r for r in records if r[1] is not None]
@@ -147,7 +149,7 @@ def make_ext_handler(api: ExtApi, port: int):
 
         def _run(self, method, body):
             try:
-                status, obj = api.handle(method, urlparse(self.path).path, self.headers.get("Authorization", ""), body)
+                status, obj = api.handle(method, self.path, self.headers.get("Authorization", ""), body)
             except Exception as e:  # never leak a traceback
                 status, obj = 500, {"error": type(e).__name__}
             self._json(status, obj)

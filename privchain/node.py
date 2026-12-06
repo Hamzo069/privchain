@@ -24,6 +24,7 @@ class DataDir:
         self.config_path = self.root / CONFIG_FILE
         self.ots = self.root / "ots"  # OpenTimestamps proofs, one per file hash
         self.certs = self.root / "certs"  # copies of certificates this node issued (local only)
+        self.notary = self.root / "notary"  # salts of v2 notarizations, one file per file hash (local only)
 
     @property
     def initialized(self) -> bool:
@@ -110,9 +111,10 @@ def recover(dd: DataDir, store, words: str, wallet_password: str, node_password:
         raise WalletError("Das Passwort braucht mindestens 8 Zeichen.")
     s = seed(words)
     txs = [t for _, _, b in store.iter_blocks() for t in b["txs"]] + store.mempool()
-    senders = {t["sender"] for t in txs}
-    # keys that only ever received tokens appear by address (token_create.to, transfer.to/.change)
+    senders = {t["sender"] for t in txs} | {c["pub"] for t in txs for c in t.get("cosigners", ())}
+    # keys that only ever received tokens appear by address (token_create.to, transfer.to/.change, v2 outputs.to)
     receivers = {t["payload"].get(f) for t in txs if t["type"] in ("token_create", "transfer") for f in ("to", "change")}
+    receivers |= {o["to"] for t in txs if t["type"] == "transfer" for o in t["payload"].get("outputs", ())}
     issuers = {t["sender"] for t in txs if t["type"] == "cert_issue"}
     found, i, misses = [], 0, 0
     while misses < GAP_LIMIT:
@@ -164,7 +166,7 @@ def backup(dd: DataDir, dest: Path, store) -> Path:
         for f in (dd.node_key, dd.user_wallet, dd.config_path):
             if f.exists():
                 shutil.copy2(f, part / f.name)
-        for d in (dd.ots, dd.certs):
+        for d in (dd.ots, dd.certs, dd.notary):
             if d.exists():
                 shutil.copytree(d, part / d.name)
         part.rename(dest)

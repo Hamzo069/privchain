@@ -65,8 +65,12 @@ def proof_report(file_name: str, sha256: str, records: list[dict], anchor_info: 
     if confirmed:
         r = confirmed[0]
         b += [("p", f"Notarisiert in Block {r['block_height']} am {fmt(r['block_timestamp'])}."),
-              ("p", "Transaktion:"), ("mono", r["tx_id"]),
-              ("p", "Integrität der Kette beim Erstellen dieses Berichts: " + ("gültig." if chain_valid else "UNGÜLTIG.")),
+              ("p", "Transaktion:"), ("mono", r["tx_id"])]
+        if r.get("salt"):  # v2: the chain holds only a salted fingerprint
+            b += [("p", "Salt (für die Prüfung durch Dritte):"), ("mono", r["salt"]),
+                  ("p", "Ohne diesen Salt lässt sich die Notarisierung nicht nachprüfen. Er steht auch in der "
+                        "Datei \"Nachweis.json\" neben diesem Bericht.")]
+        b += [("p", "Integrität der Kette beim Erstellen dieses Berichts: " + ("gültig." if chain_valid else "UNGÜLTIG.")),
               ("p", "Hinweis: Diese Zeitangabe stammt aus einer privat betriebenen Blockchain und ist allein kein "
                     "Beweis gegenüber Dritten.")]
     else:

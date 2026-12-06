@@ -36,7 +36,11 @@ class CertTest(ChainFixture, unittest.TestCase):
         changed["content"]["holder"] = "Eva Muster"
         self.assertEqual(certs.verify(self.store, changed)["status"], "unknown")
         wrong_issuer = dict(self.doc, issuer_address=txm.address(crypto.SigningKey().public_hex))
-        self.assertFalse(certs.verify(self.store, wrong_issuer)["issuer_matches_file"])
+        with self.assertRaisesRegex(ValidationError, "Aussteller-Schlüssel"):  # v2: key and address must match
+            certs.verify(self.store, wrong_issuer)
+        other = crypto.SigningKey().public_hex  # another key claimed consistently -> different fingerprint
+        self.assertEqual(certs.verify(self.store, dict(self.doc, issuer_public_key=other,
+                                                       issuer_address=txm.address(other)))["status"], "unknown")
         for junk in ({}, {"format": "privchain-certificate", "content": {"title": "x"}}, "text"):
             with self.assertRaises(ValidationError):
                 certs.verify(self.store, junk)
@@ -63,9 +67,14 @@ class CertTest(ChainFixture, unittest.TestCase):
         self.assertTrue(self.chain.validate_chain()["ok"])
 
     def test_duplicate_issue_rejected(self):
-        t = txm.create(crypto.SigningKey(), "cert_issue", {"digest": certs.digest(self.doc["content"])})
-        with self.assertRaisesRegex(ValidationError, "bereits ausgestellt"):
+        d = certs.digest(self.doc["content"], self.doc["issuer_public_key"])
+        t = txm.create(certs.issuer_key(self.wallet), "cert_issue", {"digest": d}, chain=self.chain.chain_id)
+        with self.assertRaisesRegex(ValidationError, "bereits ausgestellt"):  # same issuer, same fingerprint
             self.chain.submit(t)
+        v1 = {"digest": certs.digest(self.doc["content"])}  # v1 fingerprints stay globally unique
+        self.chain.submit(txm.create(crypto.SigningKey(), "cert_issue", v1))
+        with self.assertRaisesRegex(ValidationError, "bereits ausgestellt"):
+            self.chain.submit(txm.create(crypto.SigningKey(), "cert_issue", v1))
 
 
 if __name__ == "__main__":

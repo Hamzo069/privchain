@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from privchain import crypto, updater
+from privchain import tx as txm
 from privchain.explorer import WriteApi, make_server
 from privchain.node import DataDir
 from privchain.wallet import NODE_PATH, Wallet, seed, user_path
@@ -82,7 +83,10 @@ class AppApiTest(unittest.TestCase):
         res = self.req("GET", f"/api/notary/{h}")[1]
         self.assertTrue(res["chain_valid"])
         self.assertEqual((res["records"][0]["status"], res["records"][0]["block_height"]), ("confirmed", 1))
-        self.assertEqual(self.req("GET", f"/api/tx/{r['id']}")[1]["notary_sha256"], h)
+        view = self.req("GET", f"/api/tx/{r['id']}")[1]
+        self.assertEqual((view["notary_sha256"], view["tx"]["version"]), (None, 2))  # v2: only a salted commitment
+        self.assertEqual(view["notary_commit"], txm.notary_commit(r["salt"], h))
+        self.assertEqual(res["records"][0]["salt"], r["salt"])
         self.assertEqual(self.req("POST", "/api/notarize", {"sha256": "XYZ", "wallet_password": "walletpass1"})[0], 400)
         self.assertEqual(self.req("GET", "/api/notary/abc")[0], 404)
 
@@ -180,8 +184,8 @@ class AppApiTest(unittest.TestCase):
         self.assertEqual(self.req("GET", f"/api/address/{to}")[1]["balances"], [{"symbol": "PUNKT", "balance": 120}])
         self.assertEqual(self.req("GET", "/api/tokens")[1]["tokens"][0]["holders"], 2)
         tx = self.req("GET", f"/api/tx/{s['ids'][0]}")[1]
-        self.assertEqual(tx["token"]["amount"], 120)
-        self.assertIn("change", tx["token"])
+        self.assertEqual(sorted(o["amount"] for o in tx["token"]["outputs"]), [120, 380])  # v2: rest is an output
+        self.assertNotIn("change", tx["token"])
         self.assertTrue(self.req("GET", "/api/validate")[1]["ok"])
 
     def test_auto_backup_settings(self):

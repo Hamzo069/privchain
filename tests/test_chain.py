@@ -58,6 +58,8 @@ class TransactionTest(unittest.TestCase):
             txm.validate(dict(t, extra_field=1))
 
     def test_encrypted_payload(self):
+        # chain payloads open only with the standard KDF (strict); tests make that standard fast
+        mock.patch.object(crypto, "DEFAULT_KDF", FAST_KDF).start(); self.addCleanup(mock.patch.stopall)
         payload = {"sealed": crypto.seal("passphrase", "geheim".encode(), txm.PAYLOAD_AAD, FAST_KDF)}
         t = txm.create(crypto.SigningKey(), "data", payload)
         self.assertNotIn("geheim", json.dumps(t))

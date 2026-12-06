@@ -14,7 +14,7 @@ from pathlib import Path
 from . import tx as txm
 from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
-from . import node
+from . import node, notary
 from .node import DataDir
 from .anchor import AnchorError
 from .storage import SQLiteStorage, StorageError, replace_database
@@ -94,7 +94,7 @@ def cmd_tx_add(dd: DataDir, a):
     wallet = Wallet.load(dd.user_wallet, ask_password("Wallet-Passwort: ", ENV_WALLET_PW))
     # Privacy default: a fresh one-time key per transaction, so transactions are not linkable by sender.
     key = wallet.key_for(a.from_address) if a.from_address else wallet.new_key("one-time")
-    t = txm.create(key, "data", payload)
+    t = txm.create(key, "data", payload, chain=chain.chain_id)
     chain.submit(t)
     print(f"Transaktion {t['id']} zum Mempool hinzugefügt\n  Absenderadresse {txm.address(key.public_hex)}")
     print("`privchain block create` ausführen, um sie in einen Block aufzunehmen.")
@@ -111,19 +111,19 @@ def file_sha256(path: str) -> str:
 def cmd_notarize(dd: DataDir, a):
     chain = open_chain(dd)
     digest = file_sha256(a.file)
-    if chain.store.find_digest(digest) and not a.again:
+    if notary.lookup(chain.store, dd.notary, digest) and not a.again:
         raise CliError("Diese Datei ist bereits notarisiert – siehe `privchain verify` oder --again verwenden.")
     wallet = Wallet.load(dd.user_wallet, ask_password("Wallet-Passwort: ", ENV_WALLET_PW))
-    t = txm.create(wallet.new_key("one-time"), "notary", {"sha256": digest})
-    chain.submit(t)
+    t, salt = notary.notarize(chain, wallet.new_key("one-time"), digest, dd.notary)
     print(f"SHA-256 {digest}\nNotarisierung {t['id']} zum Mempool hinzugefügt – `privchain block create` ausführen")
-    print("(gespeichert wird nur der Hash – nicht die Datei, ihr Name oder ihre Größe)")
+    print(f"Salt {salt}\n(gespeichert wird nur ein Fingerabdruck aus Hash und Salt – nicht die Datei, ihr Name oder "
+          "ihre Größe. Wer auf einem anderen Node prüfen will, braucht Datei und Salt: privchain verify --salt)")
 
 
 def cmd_verify(dd: DataDir, a):
     chain = open_chain(dd)
     digest = file_sha256(a.file)
-    found = chain.store.find_digest(digest)
+    found = notary.lookup(chain.store, dd.notary, digest, getattr(a, "salt", None))
     print(f"SHA-256 {digest}")
     if not found:
         print("NICHT in dieser Blockchain notarisiert (oder die Datei wurde geändert)")
@@ -371,6 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
     no.set_defaults(fn=cmd_notarize)
     ve = sub.add_parser("verify", help="check whether a file is notarized and unchanged")
     ve.add_argument("file")
+    ve.add_argument("--salt", help="salt from the proof (needed for notarizations made on another node)")
     ve.set_defaults(fn=cmd_verify)
 
     an = sub.add_parser("anchor", help="anchor a file's hash in Bitcoin via OpenTimestamps (network!)")

@@ -22,7 +22,7 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, anchor, certs, node, p2p, report, tokens, updater
+from . import __version__, anchor, certs, node, notary, p2p, report, tokens, updater
 from . import tx as txm
 from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
@@ -60,13 +60,22 @@ def tx_view(t: dict, height) -> dict:
             "signature_valid": txm.signature_valid(t), "sender_address": txm.address(t["sender"]),
             "encrypted": isinstance(t.get("payload"), dict) and "sealed" in t["payload"],
             "notary_sha256": t["payload"].get("sha256") if t.get("type") == "notary" else None,
+            "notary_commit": t["payload"].get("commit") if t.get("type") == "notary" else None,
             "token": t["payload"] if t.get("type") in ("token_create", "transfer") else None}
 
 
-def notary_record(s, t: dict, height) -> dict:
+def notary_record(s, t: dict, height, salt: str | None = None) -> dict:
     return {"tx_id": t["id"], "status": "confirmed" if height is not None else "pending", "block_height": height,
             "block_timestamp": s.get_block(height)["header"]["timestamp"] if height is not None else None,
-            "tx_timestamp": t["timestamp"], "signature_valid": txm.signature_valid(t)}
+            "tx_timestamp": t["timestamp"], "signature_valid": txm.signature_valid(t), "version": t["version"],
+            "salt": salt}
+
+
+def notary_records(s, dd: DataDir, file_sha256: str, salt: str | None = None) -> list[dict]:
+    """v1 records by the bare hash, v2 records by the local salt store and the optional given salt."""
+    known = notary.salts(dd.notary, file_sha256, salt)
+    return [notary_record(s, t, h, notary.salt_of(t, file_sha256, known))
+            for t, h in notary.lookup(s, dd.notary, file_sha256, salt)]
 
 
 def anchor_info(dd: DataDir, file_sha256: str) -> dict | None:
@@ -137,7 +146,7 @@ class Api:
             m = re.fullmatch(r"/api/notary/([0-9a-f]{64})", path)
             if m:
                 return 200, {"sha256": m.group(1), "chain_valid": chain.validate_chain(self.dd.config().get("genesis_hash"))["ok"],
-                             "records": [notary_record(s, t, h) for t, h in s.find_digest(m.group(1))],
+                             "records": notary_records(s, self.dd, m.group(1), query.get("salt", [None])[0]),
                              "anchor": anchor_info(self.dd, m.group(1))}
             if path == "/api/tokens":
                 return 200, {"tokens": tokens.token_list(s)}
@@ -334,24 +343,26 @@ class WriteApi:
         key = wallet.new_key("one-time")  # privacy default: fresh key per transaction
         s = self._store()
         try:
-            t = txm.create(key, "data", payload)
-            Blockchain(s).submit(t)
+            chain = Blockchain(s)
+            t = txm.create(key, "data", payload, chain=chain.chain_id)
+            chain.submit(t)
         finally:
             s.close()
         return {"id": t["id"], "address": txm.address(key.public_hex)}
 
     def notarize(self, b):
-        payload = {"sha256": _str(b, "sha256")}
-        txm._validate_notary(payload)  # fail before touching the wallet
+        sha = _str(b, "sha256")
+        txm._validate_notary({"sha256": sha})  # fail before touching the wallet
         wallet = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
         key = wallet.new_key("one-time")
         s = self._store()
         try:
-            t = txm.create(key, "notary", payload)
-            Blockchain(s).submit(t)
+            chain = Blockchain(s)
+            t, salt = notary.notarize(chain, key, sha, self.dd.notary)
+            proof = notary.proof_json(sha, salt, t["id"], chain.chain_id)
         finally:
             s.close()
-        return {"id": t["id"]}
+        return {"id": t["id"], "salt": salt, "proof": proof}
 
     def anchor(self, b):
         h = _str(b, "sha256")
@@ -392,8 +403,9 @@ class WriteApi:
         self.anchors.path(h)  # validates the hash
         s = self._store()
         try:
-            records = [notary_record(s, t, height) for t, height in s.find_digest(h)]
+            records = notary_records(s, self.dd, h, b.get("salt") or None)
             chain_valid = Blockchain(s).validate_chain(self.dd.config().get("genesis_hash"))["ok"]
+            genesis = Blockchain(s).chain_id
         finally:
             s.close()
         data, info = self.anchors.get(h), anchor_info(self.dd, h)
@@ -406,6 +418,12 @@ class WriteApi:
         pdf = self.export_dir / f"{stem} - Nachweis.pdf"
         pdf.write_bytes(report.proof_report(name, h, records, info, info and info.get("verification"), chain_valid))
         paths = [str(pdf)]
+        salted = next((r for r in records if r["salt"]), None)
+        if salted:  # v2: third parties need file + salt; the JSON proof carries the salt
+            proof = self.export_dir / f"{stem} - Nachweis.json"
+            proof.write_text(json.dumps(notary.proof_json(h, salted["salt"], salted["tx_id"], genesis), indent=2),
+                             encoding="utf-8")
+            paths.append(str(proof))
         if data is not None:
             (self.export_dir / f"{stem}.ots").write_bytes(data)
             paths.append(str(self.export_dir / f"{stem}.ots"))

@@ -89,11 +89,12 @@ class ChainTokenTest(ChainFixture, unittest.TestCase):
         self.assertEqual(self.mine()["PUNKT"]["confirmed"], 1000)
         self.chain.produce_block(self.authority)
         self.assertEqual(tokens.balances(self.store, other)[0]["confirmed"], 300)
-        # two of the other wallet's addresses together pay 350 -> two transfers
+        # two of the other wallet's addresses together pay 350 -> one v2 transfer with two inputs
         tokens.send(self.chain, self.wallet, "PUNKT", tokens.receive_address(other), 100)
         self.chain.produce_block(self.authority)
         ids = tokens.send(self.chain, other, "PUNKT", tokens.receive_address(self.wallet), 350)
-        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(ids), 1)
+        self.assertEqual(len(self.store.get_tx(ids[0])[0]["payload"]["inputs"]), 2)
         self.chain.produce_block(self.authority)
         self.assertEqual(self.mine()["PUNKT"]["confirmed"], 950)
         self.assertEqual(tokens.balances(self.store, other)[0]["confirmed"], 50)

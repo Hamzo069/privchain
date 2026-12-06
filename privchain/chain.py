@@ -10,6 +10,7 @@ from .serialize import canonical
 from .storage import MEMPOOL_TTL, SQLiteStorage
 
 MAX_FUTURE_DRIFT = 120  # seconds a block timestamp may lie in the future
+FOREIGN_CHAIN = "Transaktion gehört zu einer anderen Blockchain."
 
 
 class ValidationError(ValueError):
@@ -42,8 +43,10 @@ def consensus_from_genesis(genesis: dict, key: SigningKey | None = None) -> Cons
 
 
 def validate_block(b: dict, prev: dict | None, consensus: Consensus, now: int | None = None,
-                   seen_tx_ids: set | None = None, ledger: Ledger | None = None) -> None:
-    """ledger: token state before this block; it is advanced in place when the block is valid."""
+                   seen_tx_ids: set | None = None, ledger: Ledger | None = None,
+                   genesis_hash: str | None = None) -> None:
+    """ledger: token state before this block; it is advanced in place when the block is valid.
+    genesis_hash: hash of this chain's genesis block; every v2 tx must name it (no replay from other chains)."""
     """Full validation of one block against its predecessor. Raises ValidationError."""
     if not isinstance(b, dict) or set(b) != {"header", "hash", "txs"}:
         raise ValidationError("Block hat fehlende oder unerwartete Felder.")
@@ -83,6 +86,8 @@ def validate_block(b: dict, prev: dict | None, consensus: Consensus, now: int | 
             txm.validate(t)
         except txm.TxError as e:
             raise ValidationError(f"Block {h['height']}: ungültige Transaktion: {e}") from None
+        if t["version"] == 2 and (genesis_hash is None or t["chain"] != genesis_hash):
+            raise ValidationError(f"Block {h['height']}: {FOREIGN_CHAIN}")
         if t["id"] in ids or (seen_tx_ids is not None and t["id"] in seen_tx_ids):
             raise ValidationError(f"Block {h['height']}: doppelte Transaktion {t['id']}")
         ids.add(t["id"])
@@ -133,7 +138,7 @@ class Blockchain:
         """Append a block received from a peer – after exactly the same full validation as everywhere else."""
         prev = self.store.get_block(self.store.height())
         validate_block(b, prev, consensus_from_genesis(self.genesis), seen_tx_ids=self.store.tx_ids(),
-                       ledger=Ledger.from_store(self.store))
+                       ledger=Ledger.from_store(self.store), genesis_hash=self.chain_id)
         self.store.append_block(b)
 
     @property
@@ -143,11 +148,18 @@ class Blockchain:
             raise ValidationError("Blockchain ist noch nicht eingerichtet.")
         return g
 
+    @property
+    def chain_id(self) -> str:
+        """The genesis hash; v2 transactions sign it, so they are valid on this chain only."""
+        return self.genesis["hash"]
+
     def submit(self, t: dict) -> str:
         try:
             txm.validate(t)
         except txm.TxError as e:
             raise ValidationError(f"Ungültige Transaktion: {e}") from None
+        if t["version"] == 2 and t["chain"] != self.chain_id:
+            raise ValidationError(FOREIGN_CHAIN)
         if self.store.has_tx(t["id"]):
             raise ValidationError("Transaktion ist bereits bekannt.")
         if t["timestamp"] < time.time() - MEMPOOL_TTL:
@@ -161,11 +173,13 @@ class Blockchain:
 
     def produce_block(self, authority: SigningKey) -> dict:
         consensus = consensus_from_genesis(self.genesis, authority)
-        prev = self.store.get_block(self.store.height())
+        prev, prev_chain = self.store.get_block(self.store.height()), self.chain_id
         txs, ledger, size = [], Ledger.from_store(self.store), 4096  # 4096: header + framing reserve
         for t in self.store.mempool(blk.MAX_TXS_PER_BLOCK):
             try:
                 txm.validate(t)
+                if t["version"] == 2 and t["chain"] != prev_chain:
+                    raise txm.TxError(FOREIGN_CHAIN)
                 size += len(canonical(t)) + 1
                 if size > blk.MAX_BLOCK_BYTES:
                     break  # the rest waits for the next block
@@ -178,7 +192,7 @@ class Blockchain:
                   "prev_hash": prev["hash"], "merkle_root": blk.merkle_root([t["id"] for t in txs]),
                   "tx_count": len(txs), "consensus": None, "extra": {}}
         b = _seal(header, txs, consensus)
-        validate_block(b, prev, consensus, ledger=Ledger.from_store(self.store))
+        validate_block(b, prev, consensus, ledger=Ledger.from_store(self.store), genesis_hash=prev_chain)
         self.store.append_block(b)
         return b
 
@@ -188,7 +202,7 @@ class Blockchain:
         expected_genesis: genesis hash pinned outside the database (node.json). Without it,
         someone with write access to the DB could replace the whole chain incl. genesis.
         """
-        errors, prev, consensus, seen, count, ledger = [], None, None, set(), 0, Ledger()
+        errors, prev, consensus, seen, count, ledger, gh = [], None, None, set(), 0, Ledger(), None
         try:
             for height, stored_hash, b in self.store.iter_blocks():
                 count += 1
@@ -198,7 +212,8 @@ class Blockchain:
                     consensus = consensus_from_genesis(b)
                 if height != b["header"]["height"] or stored_hash != b["hash"]:
                     raise ValidationError(f"Block {height}: Datenbankindex passt nicht zu den Blockdaten.")
-                validate_block(b, prev, consensus, seen_tx_ids=seen, ledger=ledger)
+                gh = gh or b.get("hash")  # block 0 names the chain
+                validate_block(b, prev, consensus, seen_tx_ids=seen, ledger=ledger, genesis_hash=gh)
                 prev = b
             if count == 0:
                 errors.append("Blockchain ist leer (nicht eingerichtet).")

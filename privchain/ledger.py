@@ -8,8 +8,13 @@ Rules (checked for every block, so double spends or overdrafts can never become 
                                              With `change`, the REST of the signer's balance moves to that
                                              (fresh) address, so the old address ends up empty and is never
                                              reused – the same privacy idea as Bitcoin's change outputs.
+  transfer v2   {token, inputs, outputs}     every input (signed by its key) is spent completely; the
+                                             outputs [{to, amount}] add up to the sum of the inputs. No
+                                             "change" label: the rest is an ordinary output, order random.
   cert_issue    {digest}                     an issuer commits to a certificate by its fingerprint only –
-                                             no name or content on chain. Each fingerprint exists once.
+                                             no name or content on chain. v1: each fingerprint exists once.
+                                             v2: unique per (fingerprint, issuer address) – the v2 fingerprint
+                                             includes the issuer key, so a copied one cannot block the issuer.
   cert_revoke   {cert}                       revokes a cert_issue tx; only its original issuer (same key) may.
 shortcut: the ledger is rebuilt from genesis on each use (O(chain)); add a cached state table when chains get large.
 """
@@ -21,6 +26,7 @@ from . import tx as txm
 SYMBOL = re.compile(r"^[A-Z][A-Z0-9]{1,7}$")
 ADDRESS = re.compile(r"^pc1[0-9a-f]{40}$")
 MAX_SUPPLY = 10 ** 15
+MAX_IO = 8  # inputs / outputs per v2 transfer
 
 
 class LedgerError(ValueError):
@@ -38,7 +44,7 @@ def _addr(v, what):
 
 
 @txm.register_type("token_create")
-def _validate_create(p):
+def _validate_create(p, version=1):
     if not isinstance(p, dict) or set(p) != {"symbol", "name", "supply", "to"}:
         raise txm.TxError("token_create payload must be {symbol, name, supply, to}")
     if not isinstance(p["symbol"], str) or not SYMBOL.match(p["symbol"]):
@@ -50,7 +56,27 @@ def _validate_create(p):
 
 
 @txm.register_type("transfer")
-def _validate_transfer(p):
+def _validate_transfer(p, version=1):
+    if version >= 2:
+        if not isinstance(p, dict) or set(p) != {"token", "inputs", "outputs"}:
+            raise txm.TxError("transfer payload must be {token, inputs, outputs}")
+        if not isinstance(p["token"], str) or not SYMBOL.match(p["token"]):
+            raise txm.TxError("invalid token symbol")
+        ins, outs = p["inputs"], p["outputs"]
+        if not isinstance(ins, list) or not 1 <= len(ins) <= MAX_IO or not isinstance(outs, list) \
+                or not 1 <= len(outs) <= MAX_IO:
+            raise txm.TxError(f"transfer needs 1 to {MAX_IO} inputs and outputs")
+        for a in ins:
+            _addr(a, "input")
+        for o in outs:
+            if not isinstance(o, dict) or set(o) != {"to", "amount"}:
+                raise txm.TxError("output must be {to, amount}")
+            _addr(o["to"], "to")
+            _int(o["amount"], 1, MAX_SUPPLY, "amount")
+        tos = [o["to"] for o in outs]
+        if len(set(ins)) != len(ins) or len(set(tos)) != len(tos) or set(ins) & set(tos):
+            raise txm.TxError("inputs and outputs must be distinct and must not overlap")
+        return
     if not isinstance(p, dict) or set(p) not in ({"token", "to", "amount"}, {"token", "to", "amount", "change"}):
         raise txm.TxError("transfer payload must be {token, to, amount[, change]}")
     if not isinstance(p["token"], str) or not SYMBOL.match(p["token"]):
@@ -67,25 +93,30 @@ def _hex64(v, what):
 
 
 @txm.register_type("cert_issue")
-def _validate_cert_issue(p):
+def _validate_cert_issue(p, version=1):
     if not isinstance(p, dict) or set(p) != {"digest"}:
         raise txm.TxError('cert_issue payload must be {"digest": …}')
     _hex64(p["digest"], "digest")
 
 
 @txm.register_type("cert_revoke")
-def _validate_cert_revoke(p):
+def _validate_cert_revoke(p, version=1):
     if not isinstance(p, dict) or set(p) != {"cert"}:
         raise txm.TxError('cert_revoke payload must be {"cert": <issue tx id>}')
     _hex64(p["cert"], "cert")
+
+
+def cert_key(digest: str, issuer_address: str | None = None):
+    """Ledger key of a certificate: v1 the bare digest (globally unique), v2 (digest, issuer address)."""
+    return digest if issuer_address is None else (digest, issuer_address)
 
 
 class Ledger:
     def __init__(self):
         self.balances = defaultdict(int)   # (symbol, address) -> amount
         self.tokens = {}                   # symbol -> {name, supply, created_tx}
-        self.certs = {}                    # digest -> {tx, issuer, revoked_by}
-        self.cert_ids = {}                 # issue tx id -> digest
+        self.certs = {}                    # cert_key(...) -> {tx, issuer, revoked_by}
+        self.cert_ids = {}                 # issue tx id -> cert key
 
     def copy(self) -> "Ledger":
         c = Ledger()
@@ -101,6 +132,21 @@ class Ledger:
                 raise LedgerError(f"Token {p['symbol']} existiert bereits.")
             self.tokens[p["symbol"]] = {"name": p["name"].strip(), "supply": p["supply"], "created_tx": t["id"]}
             self.balances[(p["symbol"], p["to"])] += p["supply"]
+        elif t["type"] == "transfer" and t["version"] == 2:
+            sym = p["token"]
+            if sym not in self.tokens:
+                raise LedgerError(f"Unbekannter Token {sym}")
+            total = 0
+            for a in p["inputs"]:
+                if self.balances[(sym, a)] <= 0:
+                    raise LedgerError(f"Eingangsadresse {a} hat kein {sym}.")
+                total += self.balances[(sym, a)]
+            if sum(o["amount"] for o in p["outputs"]) != total:
+                raise LedgerError(f"Ausgänge müssen genau das Guthaben der Eingänge ergeben ({total} {sym}).")
+            for a in p["inputs"]:
+                self.balances.pop((sym, a))
+            for o in p["outputs"]:
+                self.balances[(sym, o["to"])] += o["amount"]
         elif t["type"] == "transfer":
             sym, sender = p["token"], txm.address(t["sender"])
             if sym not in self.tokens:
@@ -116,10 +162,12 @@ class Ledger:
                 rest = self.balances.pop((sym, sender))
                 self.balances[(sym, p["change"])] += rest
         elif t["type"] == "cert_issue":
-            if p["digest"] in self.certs:
+            issuer = txm.address(t["sender"])
+            key = cert_key(p["digest"], issuer if t["version"] == 2 else None)
+            if key in self.certs:
                 raise LedgerError("Dieses Zertifikat wurde bereits ausgestellt.")
-            self.certs[p["digest"]] = {"tx": t["id"], "issuer": txm.address(t["sender"]), "revoked_by": None}
-            self.cert_ids[t["id"]] = p["digest"]
+            self.certs[key] = {"tx": t["id"], "issuer": issuer, "revoked_by": None}
+            self.cert_ids[t["id"]] = key
         elif t["type"] == "cert_revoke":
             digest = self.cert_ids.get(p["cert"])
             if digest is None:

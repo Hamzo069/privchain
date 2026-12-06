@@ -173,7 +173,7 @@ def _cutoff() -> int:
 
 def _digest(tx: dict) -> str | None:
     if tx.get("type") == "notary" and isinstance(tx.get("payload"), dict):
-        return tx["payload"].get("sha256")
+        return tx["payload"].get("commit" if tx.get("version") == 2 else "sha256")  # v2: salted commitment
     return None
 
 

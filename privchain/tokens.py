@@ -1,5 +1,8 @@
 """Wallet-side token operations, shared by the desktop app and the CLI."""
+import secrets
+
 from . import tx as txm
+from .ledger import MAX_IO
 from .chain import Blockchain, ValidationError
 from .ledger import Ledger, LedgerError
 from .wallet import Wallet
@@ -8,7 +11,7 @@ from .wallet import Wallet
 def create_token(chain: Blockchain, wallet: Wallet, symbol: str, name: str, supply: int) -> dict:
     issuer, holder = wallet.new_key("token-issuer"), wallet.new_key("receive")
     t = txm.create(issuer, "token_create", {"symbol": symbol, "name": name, "supply": supply,
-                                            "to": txm.address(holder.public_hex)})
+                                            "to": txm.address(holder.public_hex)}, chain=chain.chain_id)
     chain.submit(t)
     return t
 
@@ -32,27 +35,35 @@ def balances(store, wallet: Wallet) -> list[dict]:
 
 
 def send(chain: Blockchain, wallet: Wallet, symbol: str, to: str, amount: int) -> list[str]:
-    """Pay `amount` from own addresses, largest balances first (one transfer per source address).
-    Each source address is emptied: the rest goes to a fresh change address of this wallet."""
+    """Pay `amount` from own addresses, largest balances first, up to MAX_IO inputs per v2 transfer (more ->
+    several txs). Inputs are spent completely; the rest is an ordinary output to a fresh own address.
+    Inputs and outputs are shuffled and the signing sender is a random input, so the order reveals nothing."""
     if not isinstance(amount, int) or isinstance(amount, bool) or amount < 1:
         raise ValidationError("Menge muss eine positive ganze Zahl sein.")
     ledger = Ledger.from_store(chain.store, include_mempool=True)
     sources = sorted(((ledger.balance(symbol, k["address"]), k["address"]) for k in wallet.keys()), reverse=True)
-    sources = [(bal, addr) for bal, addr in sources if bal > 0]
+    sources = [(bal, addr) for bal, addr in sources if bal > 0 and addr != to]  # an output may not be an input
     if sum(bal for bal, _ in sources) < amount:
         raise ValidationError(f"Nicht genug {symbol}: du hast {sum(b for b, _ in sources)}")
-    ids, remaining = [], amount
-    for bal, addr in sources:
-        part = min(bal, remaining)
-        payload = {"token": symbol, "to": to, "amount": part}
-        if bal > part:
-            payload["change"] = receive_address(wallet)
-        t = txm.create(wallet.key_for(addr), "transfer", payload)
+    ids, remaining, rnd = [], amount, secrets.SystemRandom()
+    while remaining:
+        group, total = [], 0
+        while sources and len(group) < MAX_IO and total < remaining:
+            bal, addr = sources.pop(0)
+            group.append(addr)
+            total += bal
+        part = min(total, remaining)
+        outputs = [{"to": to, "amount": part}]
+        if total > part:
+            outputs.append({"to": receive_address(wallet), "amount": total - part})
+        rnd.shuffle(group)
+        rnd.shuffle(outputs)
+        keys = [wallet.key_for(a) for a in group]
+        t = txm.create(keys[0], "transfer", {"token": symbol, "inputs": group, "outputs": outputs},
+                       chain=chain.chain_id, cosign=keys[1:])
         chain.submit(t)
         ids.append(t["id"])
         remaining -= part
-        if not remaining:
-            break
     return ids
 
 
@@ -73,7 +84,8 @@ def history(store, wallet: Wallet) -> list[dict]:
         if t["type"] not in ("token_create", "transfer"):
             return led.apply(t)
         sym = p["symbol"] if t["type"] == "token_create" else p["token"]
-        touched = mine & {p.get("to"), p.get("change"), txm.address(t["sender"])}
+        touched = mine & ({p.get("to"), p.get("change"), txm.address(t["sender"])} | set(p.get("inputs", ()))
+                          | {o["to"] for o in p.get("outputs", ())})
         before = sum(led.balance(sym, a) for a in touched)
         led.apply(t)
         net = sum(led.balance(sym, a) for a in touched) - before
