@@ -25,6 +25,8 @@ DEFAULT_KDF = {"t": 3, "m": 65536, "p": 4}
 # Upper bounds when opening data we did not create (e.g. an encrypted payload from the chain),
 # so a crafted box cannot make us allocate unbounded memory.
 _KDF_LIMITS = {"t": (1, 10), "m": (8, 1 << 20), "p": (1, 16)}
+# Hard memory cap for every decryption (256 MiB); own wallet files use DEFAULT_KDF (64 MiB).
+MAX_DECRYPT_KIB = 262144
 
 
 class CryptoError(Exception):
@@ -116,11 +118,17 @@ def seal(password: str, plaintext: bytes, aad: bytes = b"", kdf: dict | None = N
             "cipher": {"alg": "aes-256-gcm", "nonce": nonce.hex(), "ct": ct.hex()}}
 
 
-def open_sealed(password: str, box: dict, aad: bytes = b"") -> bytes:
+def open_sealed(password: str, box: dict, aad: bytes = b"", strict: bool = False) -> bytes:
+    """strict=True (data from the chain): only DEFAULT_KDF is accepted, checked before Argon2id runs."""
     try:
         kdf, c = box["kdf"], box["cipher"]
         if c["alg"] != "aes-256-gcm":
             raise CryptoError("Nicht unterstütztes Verschlüsselungsverfahren.")
+        check_kdf_params(kdf)
+        if kdf["m"] > MAX_DECRYPT_KIB:
+            raise CryptoError("KDF-Speicherbedarf über 256 MiB – aus Sicherheitsgründen nicht entschlüsselt.")
+        if strict and {k: kdf[k] for k in DEFAULT_KDF} != DEFAULT_KDF:
+            raise CryptoError("Ungewöhnliche Verschlüsselungsparameter – aus Sicherheitsgründen nicht entschlüsselt.")
         key = _derive(password, bytes.fromhex(kdf["salt"]), kdf)
         return AESGCM(key).decrypt(bytes.fromhex(c["nonce"]), bytes.fromhex(c["ct"]), aad)
     except InvalidTag:
