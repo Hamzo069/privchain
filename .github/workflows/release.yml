@@ -117,8 +117,10 @@ jobs:
           $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/CURRENTUSER","/DIR=$dir" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "Inno Setup install failed: $($p.ExitCode)"; exit 1 }
           # never use a preinstalled copy: only an ISCC.exe that reports the pinned version
-          $vi = (Get-Item "$dir\ISCC.exe").VersionInfo
-          $v = "$($vi.FileMajorPart).$($vi.FileMinorPart).$($vi.FileBuildPart)"
+          # ISCC.exe has no numeric file version; its banner names the engine version
+          $banner = (& "$dir\ISCC.exe" 2>&1 | Out-String)
+          $global:LASTEXITCODE = 0  # ISCC without a script exits 1; the runner would fail the step on it
+          $v = if ($banner -match "Compiler engine version: Inno Setup (\d+\.\d+\.\d+)") { $Matches[1] } else { "unbekannt" }
           if ($v -ne $env:INNO_VERSION) { Write-Error "ISCC reports $v, pinned $env:INNO_VERSION"; exit 1 }
           "ISCC=$dir\ISCC.exe" >> $env:GITHUB_ENV
       - name: Build installer
