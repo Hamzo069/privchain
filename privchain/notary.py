@@ -39,8 +39,16 @@ def entries(salt_dir, file_sha256: str) -> list[dict]:
     return json.loads(p.read_text(encoding="utf-8"))["entries"] if p.exists() else []
 
 
-def notarize(chain, key: crypto.SigningKey, file_sha256: str, salt_dir) -> tuple[dict, str]:
-    """Create and submit a v2 notarization; the salt is stored locally before this returns."""
+class AlreadyNotarized(ValidationError):
+    pass
+
+
+def notarize(chain, key: crypto.SigningKey, file_sha256: str, salt_dir, again: bool = False) -> tuple[dict, str]:
+    """Create and submit a v2 notarization; the salt is stored locally before this returns.
+    Refuses a file that is already notarized (confirmed or pending) unless `again`."""
+    found = None if again else lookup(chain.store, salt_dir, file_sha256)
+    if found:
+        raise AlreadyNotarized(f"Diese Datei ist bereits notarisiert (Transaktion {found[0][0]['id'][:16]}…).")
     salt = crypto.random_bytes(SALT_BYTES).hex()
     t = txm.create(key, "notary", {"commit": txm.notary_commit(salt, _check_sha(file_sha256))}, chain=chain.chain_id)
     chain.submit(t)

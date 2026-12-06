@@ -251,7 +251,7 @@ class CompatibilityTest(unittest.TestCase):
                                                      "outputs": [{"to": dest, "amount": 1000}]},
                                 chain=chain.chain_id, cosign=[payee]))
         chain.submit(txm.create(crypto.SigningKey(), "data", {"text": "1.11 still sends v1"}))  # v1 in a v2 block
-        notary.notarize(chain, crypto.SigningKey(), FIXTURE["notary_sha256"], dd.notary)
+        notary.notarize(chain, crypto.SigningKey(), FIXTURE["notary_sha256"], dd.notary, again=True)  # v1 exists
         b = chain.produce_block(self.auth)
         self.assertEqual(sorted(t["version"] for t in b["txs"]), [1, 2, 2])
         self.assertTrue(chain.validate_chain(chain.chain_id)["ok"])

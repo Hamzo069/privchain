@@ -66,6 +66,11 @@ def issue(chain: Blockchain, wallet: Wallet, store_dir: Path, issuer_name: str, 
     content = check_content({"issuer_name": issuer_name.strip(), "title": title.strip(), "holder": holder.strip(),
                              "details": details.strip(), "issued": time.strftime("%Y-%m-%d"),
                              "salt": crypto.random_bytes(16).hex()})
+    unsupported = getattr(report, "unsupported", None)  # shortcut: guard until P-PDF's report.unsupported is merged
+    texts = "".join(content[k] for k in ("issuer_name", "title", "holder", "details"))
+    bad = "".join(dict.fromkeys(unsupported(texts))) if unsupported else ""
+    if bad:
+        raise ValidationError(f"Diese Zeichen kann das PDF noch nicht darstellen: {' '.join(bad)} – bitte umschreiben.")
     key = issuer_key(wallet)
     t = txm.create(key, "cert_issue", {"digest": digest(content, key.public_hex)}, chain=chain.chain_id)
     chain.submit(t)
@@ -152,7 +157,22 @@ def issued_list(store, store_dir: Path) -> list[dict]:
         out.append({"tx": doc["tx"], "title": c["title"], "holder": c["holder"] if legacy else None,
                     "issued": c["issued"], "legacy_plaintext": legacy,
                     "status": "revoked" if cert and cert["revoked_by"] else "valid" if cert else "unknown"})
-    return sorted(out, key=lambda c: c["issued"], reverse=True)
+    return sorted(out, key=lambda c: (c["issued"], c["tx"]), reverse=True)  # tx: stable order within a day
+
+
+def safe_name(name: str, fallback: str) -> str:
+    """File name for the user's own folder: no path separators or traversal."""
+    return "".join(c for c in name if c.isalnum() or c in " ._-()")[:120].strip(" .") or fallback
+
+
+def export_issued(doc: dict, out_dir: Path) -> list[Path]:
+    """Write a freshly issued certificate as JSON + PDF; the tx prefix keeps equal titles apart."""
+    stem = safe_name(f"Zertifikat {doc['content']['title']}", "Zertifikat") + f" {doc['tx'][:8]}"
+    paths = [Path(out_dir) / f"{stem}.json", Path(out_dir) / f"{stem}.pdf"]
+    paths[0].parent.mkdir(parents=True, exist_ok=True)
+    paths[0].write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    paths[1].write_bytes(certificate_pdf(doc))
+    return paths
 
 
 def certificate_pdf(doc: dict) -> bytes:

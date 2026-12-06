@@ -1,14 +1,34 @@
 """Wallet-side token operations, shared by the desktop app and the CLI."""
+import re
 import secrets
 
 from . import tx as txm
 from .ledger import MAX_IO
 from .chain import Blockchain, ValidationError
-from .ledger import Ledger, LedgerError
+from .ledger import Ledger, LedgerError, _validate_create
 from .wallet import Wallet
 
 
+_ANY_CASE_ADDRESS = re.compile(r"pc1[0-9a-f]{40}", re.IGNORECASE)
+
+
+def normalize_address(v):
+    """User input only: 'PC1AB…' -> 'pc1ab…' (no case checksum, so lowercasing is lossless). Anything that is
+    not an address comes back unchanged and fails validation with the usual message."""
+    if isinstance(v, str) and _ANY_CASE_ADDRESS.fullmatch(v.strip()):
+        return v.strip().lower()
+    return v
+
+
 def create_token(chain: Blockchain, wallet: Wallet, symbol: str, name: str, supply: int) -> dict:
+    symbol, name = symbol.strip().upper(), name.strip()
+    # validate before new_key: keys are persisted, a rejected input must not leave unused keys in the wallet
+    try:
+        _validate_create({"symbol": symbol, "name": name, "supply": supply, "to": "pc1" + "0" * 40})
+    except txm.TxError as e:
+        raise ValidationError(f"Ungültige Transaktion: {e}") from None
+    if symbol in Ledger.from_store(chain.store, include_mempool=True).tokens:
+        raise ValidationError(f"Token {symbol} existiert bereits.")
     issuer, holder = wallet.new_key("token-issuer"), wallet.new_key("receive")
     t = txm.create(issuer, "token_create", {"symbol": symbol, "name": name, "supply": supply,
                                             "to": txm.address(holder.public_hex)}, chain=chain.chain_id)
@@ -40,6 +60,7 @@ def send(chain: Blockchain, wallet: Wallet, symbol: str, to: str, amount: int) -
     Inputs and outputs are shuffled and the signing sender is a random input, so the order reveals nothing."""
     if not isinstance(amount, int) or isinstance(amount, bool) or amount < 1:
         raise ValidationError("Menge muss eine positive ganze Zahl sein.")
+    to = normalize_address(to)
     ledger = Ledger.from_store(chain.store, include_mempool=True)
     sources = sorted(((ledger.balance(symbol, k["address"]), k["address"]) for k in wallet.keys()), reverse=True)
     sources = [(bal, addr) for bal, addr in sources if bal > 0 and addr != to]  # an output may not be an input
