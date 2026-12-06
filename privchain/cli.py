@@ -4,7 +4,6 @@ import getpass
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -15,13 +14,25 @@ from . import tx as txm
 from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
 from . import node, notary
+from .p2p import PeerError
 from .node import DataDir
 from .anchor import AnchorError
-from .storage import SQLiteStorage, StorageError, replace_database
-from .wallet import Wallet, WalletError
+from .storage import SQLiteStorage, StorageError
+from .wallet import Wallet, WalletError, show_words
 
 ENV_NODE_PW = "PRIVCHAIN_NODE_PASSWORD"
 ENV_WALLET_PW = "PRIVCHAIN_WALLET_PASSWORD"
+ENV_DEBUG = "PRIVCHAIN_DEBUG"
+
+EXIT_CODES = """Exit-Codes:
+  0    OK
+  1    Fehler (Eingabe, Datei, Netzwerk, Datenbank, falsches Passwort, abgelehnte Rückfrage)
+  2    Aufruf falsch (Befehl/Optionen) – und bei `validate`/`verify`: Blockchain UNGÜLTIG
+       (bleibt aus Kompatibilität mit bestehenden Skripten so)
+  3    nicht gefunden: `verify` Datei nicht notarisiert, `cert verify` Zertifikat unbekannt
+  4    `cert verify`: Zertifikat widerrufen
+  70   interner Fehler (vollständige Meldung mit PRIVCHAIN_DEBUG=1)
+  130  abgebrochen (Strg+C)"""
 
 
 class CliError(Exception):
@@ -121,7 +132,12 @@ def cmd_notarize(dd: DataDir, a):
     if notary.lookup(chain.store, dd.notary, digest) and not a.again:
         raise CliError("Diese Datei ist bereits notarisiert – siehe `privchain verify` oder --again verwenden.")
     wallet = Wallet.load(dd.user_wallet, ask_password("Wallet-Passwort: ", ENV_WALLET_PW))
-    t, salt = notary.notarize(chain, wallet.new_key("one-time"), digest, dd.notary)
+    # I-I1: notarize() also refuses a duplicate itself (race with the app); `again` defaults to False there
+    try:
+        t, salt = notary.notarize(chain, wallet.new_key("one-time"), digest, dd.notary,
+                                  **({"again": True} if a.again else {}))
+    except getattr(notary, "AlreadyNotarized", ()):
+        raise CliError("Diese Datei ist bereits notarisiert – siehe `privchain verify` oder --again verwenden.") from None
     print(f"SHA-256 {digest}\nNotarisierung {t['id']} zum Mempool hinzugefügt – `privchain block create` ausführen")
     print(f"Salt {salt}\n(gespeichert wird nur ein Fingerabdruck aus Hash und Salt – nicht die Datei, ihr Name oder "
           "ihre Größe. Wer auf einem anderen Node prüfen will, braucht Datei und Salt: privchain verify --salt)")
@@ -220,6 +236,28 @@ def cmd_cert_verify(dd: DataDir, a):
     return 0
 
 
+def cmd_cert_issue(dd: DataDir, a):
+    from . import certs
+    if not hasattr(certs, "export_issued"):  # never issue a certificate that cannot be handed over
+        raise CliError("Diese Version kann Zertifikate noch nicht exportieren – bitte die App verwenden.")
+    chain = open_chain(dd)
+    wallet = Wallet.load(dd.user_wallet, ask_password("Wallet-Passwort: ", ENV_WALLET_PW))
+    doc = certs.issue(chain, wallet, dd.certs, a.issuer, a.title, a.holder, a.details)
+    paths = certs.export_issued(doc, Path(a.out or "."))  # the only time the full certificate exists here (U5)
+    print(f"Zertifikat ausgestellt in tx {doc['tx']} – `privchain block create` ausführen")
+    for p in paths:
+        print(f"  {Path(p).resolve()}")
+    print("Diese Dateien gehören dem Empfänger: weitergeben, dann hier löschen – nur sie enthalten Namen und Details.")
+
+
+def cmd_cert_revoke(dd: DataDir, a):
+    from . import certs
+    chain = open_chain(dd)
+    wallet = Wallet.load(dd.user_wallet, ask_password("Wallet-Passwort: ", ENV_WALLET_PW))
+    t = certs.revoke(chain, wallet, a.tx)
+    print(f"Widerruf {t['id']} zum Mempool hinzugefügt – `privchain block create` ausführen")
+
+
 def cmd_tx_show(dd: DataDir, a):
     found = open_chain(dd).store.get_tx(a.id)
     if not found:
@@ -266,28 +304,51 @@ def cmd_validate(dd: DataDir, a):
 
 def cmd_backup(dd: DataDir, a):
     try:
-        dest = node.backup(dd, Path(a.dest or node.backup_name()), open_chain(dd).store)
+        dest = node.backup(dd, Path(a.dest) if a.dest else dd.root / "backups" / node.backup_name(),
+                           open_chain(dd).store)
     except FileExistsError as e:
         raise CliError(str(e)) from None
-    print(f"Backup geschrieben nach {dest.resolve()} (Blockchain + verschlüsselte Wallets + node.json)")
+    print(f"Backup geschrieben nach {dest.resolve()} (Blockchain + verschlüsselte Wallets + Einstellungen)")
+    if not a.dest:
+        print("Es liegt im Datenordner – kopiere es auf einen USB-Stick oder eine externe Festplatte.")
+
+
+def _confirm(question: str) -> bool:
+    try:
+        return input(f"{question} [j/N] ").strip().lower() in ("j", "ja", "y", "yes")
+    except EOFError:  # no terminal (script): never counts as yes
+        return False
 
 
 def cmd_restore(dd: DataDir, a):
+    from . import backup
     src = Path(a.src)
-    db = src / dd.db.name if src.is_dir() else src
-    check = Blockchain(SQLiteStorage(db, readonly=True))
-    pinned = json.loads((src / "node.json").read_text()).get("genesis_hash") if (src / "node.json").exists() \
-        else dd.config().get("genesis_hash")
-    rep = check.validate_chain(pinned)
-    check.store.close()
-    if not rep["ok"]:
-        raise CliError("Backup ungültig, nicht wiederhergestellt: " + "; ".join(rep["errors"]))
-    old = replace_database(db, dd.db)
-    if src.is_dir():
-        for f in (dd.node_key, dd.user_wallet, dd.config_path):
-            if (src / f.name).exists() and not f.exists():
-                shutil.copy2(src / f.name, f)
-    print(f"{rep['blocks_checked']} Blöcke wiederhergestellt" + (f"; bisherige Datenbank aufbewahrt als {old}" if old else ""))
+    if not src.exists():
+        raise CliError(f"Backup nicht gefunden: {src}")
+    info = backup.check(src, dd)
+    if not info["ok"]:
+        raise CliError("Backup ungültig, nicht wiederhergestellt: " + "; ".join(info["errors"]))
+    creator = "node.wallet" in info["contents"]
+    if a.onion and not creator:  # D2: the onion identity only comes from a creator backup
+        raise CliError("Die Onion-Adresse wird nur aus einem Backup des Erstellers (mit node.wallet) übernommen.")
+    onion = info["has_onion"] and creator and a.onion is not False
+    print(f"Backup {src.resolve()}: {info['blocks']} Blöcke, enthält {', '.join(info['contents'])}")
+    print("Was im Backup ist, ersetzt den aktuellen Stand; das Bisherige wird umbenannt (*.before-restore-…), "
+          "nicht gelöscht.")
+    if onion:
+        print("Die Onion-Adresse wird übernommen. Läuft der alte PC noch, schalte dort das Netzwerk aus – "
+              "zwei Nodes mit derselben Onion-Adresse stören sich.")
+    if not a.yes and not _confirm("Wiederherstellen?"):
+        raise CliError("Abgebrochen – nichts verändert.")
+    if not info["same_chain"]:  # D6: allowed, but only after a second, explicit confirmation
+        print(f"ACHTUNG: Das Backup gehört zu einer ANDEREN Blockchain (Genesis {info['genesis']}).")
+        if not (a.other_chain or (not a.yes and _confirm("Wirklich zu dieser anderen Blockchain wechseln?"))):
+            raise CliError("Abgebrochen – nichts verändert. Ohne Rückfrage geht das nur mit --other-chain.")
+    r = backup.restore(dd, src, onion)
+    print(f"{r['blocks']} Blöcke wiederhergestellt: {', '.join(map(str, r['restored']))}")
+    for old in r["kept_as"]:
+        print(f"  bisheriger Stand aufbewahrt als {old}")
+    print("Das Netzwerk ist aus – in der App wieder einschalten, wenn du so weit bist.")
 
 
 def cmd_explorer(dd: DataDir, a):
@@ -326,6 +387,15 @@ def cmd_wallet_passwd(dd: DataDir, a):
     print(f"Passwort geändert für {path.name}")
 
 
+def cmd_wallet_words(dd: DataDir, a):
+    words = show_words(dd.user_wallet, dd.node_key, ask_password("Wallet-Passwort: ", ENV_WALLET_PW),
+                       lambda: ask_password("Passwort für den Node-Schlüssel: ", ENV_NODE_PW))
+    print("WIEDERHERSTELLUNGSWÖRTER – niemandem zeigen oder schicken, nicht fotografieren. "
+          "Wer sie kennt, hat deine Schlüssel.\n")
+    for n, w in enumerate(words.split(), 1):
+        print(f"  {n:2}. {w}")
+
+
 def cmd_tamper_demo(dd: DataDir, a):
     """Copies the chain to a temp dir, manipulates the copy, shows that validation catches it."""
     chain = open_chain(dd)
@@ -353,7 +423,8 @@ def cmd_tamper_demo(dd: DataDir, a):
 
 # -- parser ------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="privchain", description="Private local-first blockchain")
+    p = argparse.ArgumentParser(prog="privchain", description="Private local-first blockchain",
+                                epilog=EXIT_CODES, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--data-dir", default=os.environ.get("PRIVCHAIN_DATA", "privchain-data"),
                    help="data directory (default: ./privchain-data or $PRIVCHAIN_DATA)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -407,6 +478,16 @@ def build_parser() -> argparse.ArgumentParser:
     cv = ce.add_parser("verify", help="check a certificate .json file (exit 0 valid, 3 unknown, 4 revoked)")
     cv.add_argument("file")
     cv.set_defaults(fn=cmd_cert_verify)
+    ci = ce.add_parser("issue", help="issue a certificate; writes .json + .pdf for the recipient")
+    ci.add_argument("--issuer", required=True, help="issuer name as printed on the certificate")
+    ci.add_argument("--title", required=True)
+    ci.add_argument("--holder", required=True)
+    ci.add_argument("--details", default="")
+    ci.add_argument("--out", help="folder for the files (default: current folder)")
+    ci.set_defaults(fn=cmd_cert_issue)
+    cr = ce.add_parser("revoke", help="revoke a certificate you issued")
+    cr.add_argument("tx", help="transaction id of the certificate")
+    cr.set_defaults(fn=cmd_cert_revoke)
 
     bl = sub.add_parser("block", help="blocks").add_subparsers(dest="sub", required=True)
     bl.add_parser("create", help="produce a block from pending transactions").set_defaults(fn=cmd_block_create)
@@ -419,10 +500,15 @@ def build_parser() -> argparse.ArgumentParser:
     ex.set_defaults(fn=cmd_explorer)
 
     bk = sub.add_parser("backup", help="back up chain and encrypted wallets")
-    bk.add_argument("dest", nargs="?")
+    bk.add_argument("dest", nargs="?", help="target folder (default: <data-dir>/backups/privchain-backup-...)")
     bk.set_defaults(fn=cmd_backup)
     rs = sub.add_parser("restore", help="restore from a backup directory (validated first)")
     rs.add_argument("src")
+    rs.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    rs.add_argument("--onion", action=argparse.BooleanOptionalAction, default=None,
+                    help="take over the onion address (default: yes for a creator backup with node.wallet)")
+    rs.add_argument("--other-chain", action="store_true",
+                    help="allow a backup of a different blockchain (second confirmation)")
     rs.set_defaults(fn=cmd_restore)
 
     w = sub.add_parser("wallet", help="user wallet").add_subparsers(dest="sub", required=True)
@@ -433,6 +519,8 @@ def build_parser() -> argparse.ArgumentParser:
     wp = w.add_parser("change-password", help="re-encrypt wallet with a new password")
     wp.add_argument("--node", action="store_true", help="change the node key password instead")
     wp.set_defaults(fn=cmd_wallet_passwd)
+    wo = w.add_parser("words", help="recovery words").add_subparsers(dest="words_sub", required=True)
+    wo.add_parser("show", help="show the recovery words (wallet + node password)").set_defaults(fn=cmd_wallet_words)
     return p
 
 
@@ -440,11 +528,25 @@ def main(argv=None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.fn(DataDir(a.data_dir), a) or 0
-    except (CliError, ValidationError, WalletError, StorageError, CryptoError, txm.TxError, AnchorError) as e:
+    except (CliError, ValidationError, WalletError, StorageError, CryptoError, txm.TxError, AnchorError,
+            PeerError, sqlite3.Error, ValueError) as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 1
+    except FileNotFoundError as e:
+        print(f"Fehler: Datei nicht gefunden: {e.filename}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"Fehler: {e.strerror or e}" + (f": {e.filename}" if e.filename else ""), file=sys.stderr)
+        return 1
     except KeyboardInterrupt:
+        print("\nAbgebrochen.", file=sys.stderr)
         return 130
+    except Exception as e:
+        if os.environ.get(ENV_DEBUG) == "1":
+            raise
+        print(f"Interner Fehler ({type(e).__name__}): {e}. Mit {ENV_DEBUG}=1 erscheint die vollständige Meldung.",
+              file=sys.stderr)
+        return 70
     finally:
         while _OPEN:
             _OPEN.pop().close()

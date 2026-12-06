@@ -179,3 +179,22 @@ class Wallet:
             raise WalletError("Das Passwort braucht mindestens 8 Zeichen.")
         self._password = new_password
         self.save()
+
+
+def show_words(user_path, node_path, wallet_pw: str, node_pw) -> str:
+    """Recovery words of this installation. node_pw() is only called if node.wallet exists:
+    the words also yield the authority key, so the node password is required as well."""
+    user = Wallet.load(user_path, wallet_pw)
+    words = user.words
+    if Path(node_path).exists():
+        nw = Wallet.load(node_path, node_pw())
+        # migrate 1.4–1.8 creator wallets (also an old user.wallet copied back from a backup):
+        # words live only in node.wallet, user.wallet keeps just the user-key branch
+        if words and nw.words in (None, words):
+            if not nw.words:
+                nw.set_words(words)
+            user.words_to_branch()
+        words = user.words or nw.words
+    if not words:
+        raise WalletError("Noch keine Wiederherstellungswörter eingerichtet.")
+    return words
