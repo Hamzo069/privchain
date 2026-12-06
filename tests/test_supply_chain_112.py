@@ -27,7 +27,7 @@ class SupplyChainTest(unittest.TestCase):
         self.assertIn("--verify", RELEASE)  # PGP check stays in addition to the hash
         self.assertIn("archive.torproject.org/tor-package-archive/torbrowser", RELEASE)
         self.assertIn("-ne $env:INNO_SHA256", RELEASE)
-        self.assertIn("-ne $env:INNO_VERSION", RELEASE)
+        self.assertIn("Compiler engine version: Inno Setup $([regex]::Escape($env:INNO_VERSION))", RELEASE)
         self.assertIn("[[ \"$H\" =~ ^[0-9a-f]{64}$ ]]", RELEASE)  # fail closed while unpinned
 
     @unittest.skipIf(pin("TOR_SHA256") == "UNPINNED", "Tor/Inno pins not set yet – see docs/SUPPLY_CHAIN.md")
