@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__, certs, notary
 from .chain import Blockchain
-from .explorer import MAX_BODY, LocalServer, SECURITY_HEADERS, ValidationError, _str, anchor_info
+from .explorer import JOIN_PENDING_MSG, MAX_BODY, LocalServer, SECURITY_HEADERS, ValidationError, _str, anchor_info
 from .storage import SQLiteStorage
 from .wallet import Wallet
 
@@ -57,6 +57,8 @@ class ExtApi:
                 route, body = self.notary, {"sha256": m.group(1), "salt": parse_qs(url.query).get("salt", [None])[0]}
             if route is None:
                 return 404, {"error": "Nicht gefunden."}
+            if route in (self.cert_issue, self.cert_revoke, self.notarize) and self.dd.join_pending:
+                return 409, {"error": JOIN_PENDING_MSG}
             try:
                 return self.w._call(route, body)
             except Locked:
@@ -102,7 +104,7 @@ class ExtApi:
         bitcoin = b.get("bitcoin", False)
         if not isinstance(bitcoin, bool):
             raise ValidationError("bitcoin muss true oder false sein.")
-        out = self.w.notarize(self._wallet_body(b))
+        out = self.w.notarize({**self._wallet_body(b), "again": True})  # D5: 1.12 contract, duplicates allowed
         if bitcoin:
             try:  # the notarization stands even if the calendars are unreachable
                 out["bitcoin"] = {"state": "pending", **self.w.anchor({"sha256": b["sha256"]})}

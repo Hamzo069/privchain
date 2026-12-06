@@ -211,6 +211,10 @@ class PerfTest(ChainFixture, unittest.TestCase):
             now[0] += storage.INTEGRITY_TTL
             storage.integrity_cached(self.store)
             self.assertEqual(calls.call_count, 2)
+            storage.integrity_cached(self.store, refresh=True)   # "Vollständig prüfen" updates the cache
+            self.assertEqual(calls.call_count, 3)
+            storage.integrity_cached(self.store)
+            self.assertEqual(calls.call_count, 3)
 
 
 class FormatUnchangedTest(ChainFixture, unittest.TestCase):

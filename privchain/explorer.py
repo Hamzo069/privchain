@@ -22,15 +22,16 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, anchor, certs, node, notary, p2p, report, tokens, updater
+from . import __version__, anchor, backup, certs, node, notary, p2p, report, tokens, updater
 from . import tx as txm
 from .chain import Blockchain, ValidationError
 from .crypto import CryptoError
 from .ledger import LedgerError
 from .node import DataDir
-from .storage import SQLiteStorage, StorageError
-from .wallet import Wallet, WalletError, check_words, new_words
+from .storage import SQLiteStorage, StorageError, integrity_cached
+from .wallet import Wallet, WalletError, check_words, new_words, show_words
 
+JOIN_PENDING_MSG = "Erst den Genesis-Hash bestätigen."
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/icon.png": ("icon.png", "image/png"),
@@ -39,7 +40,8 @@ STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BODY = 64 * 1024
 USER_ERRORS = (ValidationError, WalletError, CryptoError, StorageError, txm.TxError,
-               updater.UpdateError, anchor.AnchorError, LedgerError, p2p.PeerError, FileExistsError)
+               updater.UpdateError, anchor.AnchorError, LedgerError, p2p.PeerError, FileExistsError,
+               backup.RestoreError)
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -88,9 +90,17 @@ def anchor_info(dd: DataDir, file_sha256: str) -> dict | None:
         return {"file_sha256": file_sha256, "error": "Nachweisdatei beschädigt."}
 
 
+class Conflict(ValidationError):
+    """HTTP 409 with extra JSON fields (e.g. the existing notarizations)."""
+
+    def __init__(self, msg: str, **extra):
+        super().__init__(msg)
+        self.extra = extra
+
+
 class Api:
-    def __init__(self, data_dir: DataDir, network=None):
-        self.dd, self.network = data_dir, network
+    def __init__(self, data_dir: DataDir, network=None, write=None):
+        self.dd, self.network, self.write = data_dir, network, write
 
     def _store(self):
         return SQLiteStorage(self.dd.db, readonly=True)
@@ -104,31 +114,38 @@ class Api:
 
     def handle(self, path: str, query: dict):
         """Returns (status, payload)."""
+        if self.write is not None and self.write.restoring:  # the database files are being swapped
+            return 409, {"error": "Wiederherstellung läuft – bitte gleich noch einmal versuchen."}
         if not self.dd.initialized:
             if path == "/api/status":
                 return 200, {"initialized": False, "version": __version__}
             return 409, {"error": "Blockchain ist noch nicht eingerichtet."}
         s = self._store()
         try:
-            chain = Blockchain(s)
+            chain, pinned = Blockchain(s), self.dd.config().get("genesis_hash")
             if path == "/api/status":
                 height = s.height()
+                v = chain.validation(pinned)  # cached; a full check runs at app start and on the button
                 latest = s.get_block(height) if height >= 0 else None
                 return 200, {
                     "initialized": True, "version": __version__, "height": height, "blocks": height + 1,
                     "transactions": s.tx_count(), "pending": s.mempool_count(),
                     "genesis_hash": chain.genesis["hash"] if height >= 0 else None,
-                    "genesis_pinned": self.dd.config().get("genesis_hash"),
+                    "genesis_pinned": pinned, "join_pending": self.dd.join_pending,
+                    "validated": {k: v[k] for k in ("ok", "cached", "full_checked_at")},
                     "latest": block_summary(latest) if latest else None,
                     "consensus": "Proof of Authority (single local authority)",
                     "network": self._network_summary(),
                     "authority": self.dd.node_key.exists(),
                     "database": {"engine": "SQLite", "schema_version": s.schema_version(),
-                                 "size_bytes": s.size_bytes(), "integrity": s.integrity_check()},
+                                 "size_bytes": s.size_bytes(), "integrity": integrity_cached(s)},
                     "tx_types": txm.registered_types(),
                 }
             if path == "/api/validate":
-                return 200, chain.validate_chain(self.dd.config().get("genesis_hash"))
+                if query.get("full", [""])[0] == "1":  # button "Vollständig prüfen": every block + whole DB file
+                    return 200, {**chain.validate_chain(pinned), "cached": False, "full_checked_at": int(time.time()),
+                                 "integrity": integrity_cached(s, refresh=True)}
+                return 200, {**chain.validation(pinned), "integrity": integrity_cached(s)}
             if path == "/api/blocks":
                 limit = min(max(_int(query, "limit", 20), 1), 100)
                 before = min(_int(query, "before", s.height() + 1), s.height() + 1)
@@ -145,14 +162,15 @@ class Api:
                 return 200, b
             m = re.fullmatch(r"/api/notary/([0-9a-f]{64})", path)
             if m:
-                return 200, {"sha256": m.group(1), "chain_valid": chain.validate_chain(self.dd.config().get("genesis_hash"))["ok"],
+                return 200, {"sha256": m.group(1), "chain_valid": chain.validation(pinned)["ok"],
                              "records": notary_records(s, self.dd, m.group(1), query.get("salt", [None])[0]),
                              "anchor": anchor_info(self.dd, m.group(1))}
             if path == "/api/tokens":
                 return 200, {"tokens": tokens.token_list(s)}
-            m = re.fullmatch(r"/api/address/(pc1[0-9a-f]{40})", path)
+            m = re.fullmatch(r"/api/address/((?i:pc1[0-9a-f]{40}))", path)
             if m:
-                return 200, {"address": m.group(1), "balances": tokens.address_balances(s, m.group(1))}
+                addr = tokens.normalize_address(m.group(1))
+                return 200, {"address": addr, "balances": tokens.address_balances(s, addr)}
             if path == "/api/anchors":
                 return 200, {"anchors": [anchor_info(self.dd, h) for h in anchor.AnchorStore(self.dd.ots).all()]}
             m = re.fullmatch(r"/api/tx/([0-9a-f]{64})", path)
@@ -183,12 +201,13 @@ class WriteApi:
         self._ext_srv, self._ext_error = None, None  # loopback server for external apps (privchain.extapi)
         self._auto = {"last_run": None, "last_block": None, "last_error": None}
         self._ots_thread = None  # background "update all" of OpenTimestamps proofs
+        self.restoring = False  # read API answers 409 while a restore swaps the files
 
     def handle(self, path: str, body: dict):
         # network actions can take a minute over Tor and lock internally only while writing
         unlocked = {"/api/net/status": self.net_status, "/api/net/enable": self.net_enable,
                     "/api/net/peer": self.net_peer, "/api/net/sync": self.net_sync, "/api/join": self.join,
-                    "/api/join/cancel": self.join_cancel}.get(path)
+                    "/api/join/confirm": self.join_confirm, "/api/join/cancel": self.join_cancel}.get(path)
         if unlocked:
             return self._call(unlocked, body)
         with self.lock:
@@ -209,13 +228,18 @@ class WriteApi:
                   "/api/update/install": self.update_install, "/api/password": self.password,
                   "/api/dev/enable": self.dev_enable, "/api/dev/lock": self.dev_lock,
                   "/api/dev/status": self.dev_status, "/api/extkey/status": self.extkey_status,
-                  "/api/extkey/create": self.extkey_create, "/api/extkey/delete": self.extkey_delete}.get(path)
+                  "/api/extkey/create": self.extkey_create, "/api/extkey/delete": self.extkey_delete,
+                  "/api/restore/check": self.restore_check, "/api/restore": self.restore}.get(path)
+            if fn and self.dd.join_pending:  # a reload must not skip the genesis comparison
+                return 409, {"error": JOIN_PENDING_MSG, "join_pending": self.dd.join_pending}
             return self._call(fn, body) if fn else (404, {"error": "Nicht gefunden."})
 
     @staticmethod
     def _call(fn, body):
         try:
             return 200, fn(body)
+        except Conflict as e:
+            return 409, {"error": str(e), **e.extra}
         except USER_ERRORS as e:
             return 400, {"error": str(e)}
         except OSError as e:  # network errors during update etc.
@@ -335,6 +359,8 @@ class WriteApi:
 
     def add_tx(self, b):
         text = _str(b, "text")
+        if not text.strip():  # the signed text itself stays as typed
+            raise ValidationError("Feld 'text' ist leer.")
         payload = {"text": text}
         if b.get("passphrase"):
             if len(b["passphrase"]) < 8:
@@ -353,14 +379,19 @@ class WriteApi:
         return {"id": t["id"], "address": txm.address(key.public_hex)}
 
     def notarize(self, b):
-        sha = _str(b, "sha256")
+        sha, again = _str(b, "sha256"), b.get("again", False)
         txm._validate_notary({"sha256": sha})  # fail before touching the wallet
-        wallet = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
-        key = wallet.new_key("one-time")
+        if not isinstance(again, bool):
+            raise ValidationError("again muss true oder false sein.")
         s = self._store()
         try:
+            found = [] if again else notary.lookup(s, self.dd.notary, sha)
+            if found:  # checked before a key is derived; notary.notarize re-checks
+                raise Conflict(f"Diese Datei ist bereits notarisiert (Transaktion {found[0][0]['id'][:16]}…).",
+                               existing=[t["id"] for t, _ in found])
+            key = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password")).new_key("one-time")
             chain = Blockchain(s)
-            t, salt = notary.notarize(chain, key, sha, self.dd.notary)
+            t, salt = notary.notarize(chain, key, sha, self.dd.notary, again=again)
             proof = notary.proof_json(sha, salt, t["id"], chain.chain_id)
         finally:
             s.close()
@@ -413,7 +444,7 @@ class WriteApi:
         s = self._store()
         try:
             records = notary_records(s, self.dd, h, b.get("salt") or None)
-            chain_valid = Blockchain(s).validate_chain(self.dd.config().get("genesis_hash"))["ok"]
+            chain_valid = Blockchain(s).validation(self.dd.config().get("genesis_hash"))["ok"]
             genesis = Blockchain(s).chain_id
         finally:
             s.close()
@@ -422,7 +453,7 @@ class WriteApi:
             raise anchor.AnchorError("file is neither notarized nor anchored")
         name = (b.get("name") or "").strip()
         # the original file name only ends up in the user's own folder and report; never sent anywhere
-        stem = _safe_name(name, h[:16])
+        stem = certs.safe_name(name, h[:16])
         self.export_dir.mkdir(parents=True, exist_ok=True)
         pdf = self.export_dir / f"{stem} - Nachweis.pdf"
         pdf.write_bytes(report.proof_report(name, h, records, info, info and info.get("verification"), chain_valid))
@@ -514,53 +545,36 @@ class WriteApi:
         return self.net_status(b)
 
     def join(self, b):
-        """Join an existing chain: replicate it from a peer and create a fresh wallet."""
-        net, pw = self._net(), _str(b, "wallet_password")
-        if len(pw) < 8:
-            raise WalletError("Das Passwort braucht mindestens 8 Zeichen.")
-        if self.dd.initialized:
-            raise ValidationError("Dieser Node hat bereits eine Blockchain.")
-        self.dd.update_config(network_enabled=True)
-        net.start()
-        net.wait_ready()
-        peer = net.peer(_str(b, "peer"))
-        with self.lock:
-            genesis = p2p.join(self.dd, peer)
-            words = new_words()
-            Wallet.create(self.dd.user_wallet, pw, words=words)
-            self.dd.update_config(recovery_words=True)
-        try:
-            synced = p2p.sync(self.dd, self.lock, peer)
-        except p2p.PeerError as e:
-            synced = {"error": str(e)}
-        return {"genesis": genesis, "words": words, "sync": synced}
+        """Join an existing chain: replicate it from a peer and create a fresh wallet (then join_pending)."""
+        return node.join(self.dd, self.lock, self._net(), _str(b, "peer"), _str(b, "wallet_password"))
+
+    def join_confirm(self, b):
+        if not self.dd.join_pending:
+            raise Conflict("Es gibt keinen Beitritt zu bestätigen.")
+        node.join_confirm(self.dd)
+        return {"confirmed": True}
 
     def join_cancel(self, b):
-        """Genesis did not match: set the just-joined chain aside (renamed, never deleted)."""
-        if self.dd.node_key.exists():
-            raise ValidationError("Dieser Node hat seine eigene Blockchain erstellt – es gibt nichts abzubrechen.")
-        self._net().stop()
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        with self.lock:
-            for f in (self.dd.db, self.dd.user_wallet, self.dd.config_path):
-                if f.exists():
-                    f.replace(f.with_name(f"{f.name}.rejected-{stamp}"))
+        """Genesis did not match: set the just-joined chain aside (renamed, never deleted), network off."""
+        if not self.dd.join_pending:
+            raise Conflict("Nichts abzubrechen.")
+        node.join_cancel(self.dd, self.lock, self._net())
         return {"cancelled": True}
 
     # -- certificates ---------------------------------------------------------------
     def cert_issue(self, b):
         wallet, s = self._wallet_and_store(b)
         try:
-            doc = certs.issue(Blockchain(s), wallet, self.dd.certs, _str(b, "issuer_name"), _str(b, "title"),
-                              _str(b, "holder"), b.get("details") or "")
+            f = certs.FIELDS
+            details = b.get("details") or ""
+            if not isinstance(details, str) or len(details.strip()) > f["details"]:
+                raise ValidationError(f"Feld 'details' ist zu lang (höchstens {f['details']} Zeichen).")
+            doc = certs.issue(Blockchain(s), wallet, self.dd.certs,
+                              *(_text(b, k, f[k]) for k in ("issuer_name", "title", "holder")), details)
         finally:
             s.close()
         # the only time the full certificate (JSON + PDF) exists on this node: hand it over, then delete it (U5)
-        self.export_dir.mkdir(parents=True, exist_ok=True)
-        stem = _safe_name(f"Zertifikat {doc['content']['title']}", "Zertifikat") + f" {doc['tx'][:8]}"
-        paths = [self.export_dir / f"{stem}.json", self.export_dir / f"{stem}.pdf"]
-        paths[0].write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
-        paths[1].write_bytes(certs.certificate_pdf(doc))
+        paths = certs.export_issued(doc, self.export_dir)
         return {"tx": doc["tx"], "doc": doc, "paths": [str(p) for p in paths], "folder": str(self.export_dir)}
 
     def cert_delete_local(self, b):
@@ -589,20 +603,8 @@ class WriteApi:
 
     # -- recovery words ---------------------------------------------------------
     def words_show(self, b):
-        user = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
-        words = user.words
-        if self.dd.node_key.exists():  # the words also yield the authority key: node password required
-            nw = Wallet.load(self.dd.node_key, self._pw(b, "node_password"))
-            # migrate 1.4–1.8 creator wallets (also an old user.wallet copied back from a backup):
-            # words live only in node.wallet, user.wallet keeps just the user-key branch
-            if words and nw.words in (None, words):
-                if not nw.words:
-                    nw.set_words(words)
-                user.words_to_branch()
-            words = user.words or nw.words
-        if not words:
-            raise WalletError("Noch keine Wiederherstellungswörter eingerichtet.")
-        return {"words": words}
+        return {"words": show_words(self.dd.user_wallet, self.dd.node_key, self._pw(b, "wallet_password"),
+                                    lambda: self._pw(b, "node_password"))}
 
     def words_setup(self, b):
         w = Wallet.load(self.dd.user_wallet, self._pw(b, "wallet_password"))
@@ -671,6 +673,46 @@ class WriteApi:
         finally:
             s.close()
 
+    # -- restore (D2, D6) ---------------------------------------------------------------
+    def _backup_src(self, b) -> Path:
+        d = _str(b, "path").strip()
+        if not Path(d).is_absolute() or not Path(d).is_dir():
+            raise ValidationError(f"Backup-Ordner existiert nicht: {d}")
+        if Path(d).resolve() == self.dd.root.resolve():
+            raise ValidationError("Das ist der Datenordner selbst, kein Backup.")
+        return Path(d)
+
+    def restore_check(self, b):
+        return backup.check(self._backup_src(b), self.dd)
+
+    def restore(self, b):
+        """Replace the data with a backup; the old data is renamed (…before-restore-<stamp>), never deleted."""
+        src = self._backup_src(b)
+        if b.get("confirm") is not True:
+            raise ValidationError("Bitte die Wiederherstellung ausdrücklich bestätigen.")
+        rep = backup.check(src, self.dd)
+        if not rep["ok"]:
+            raise ValidationError("Backup ungültig: " + "; ".join(rep["errors"]))
+        if self.dd.initialized and not rep["same_chain"] and b.get("confirm_other_chain") is not True:
+            raise Conflict("Das Backup gehört zu einer anderen Blockchain. Bitte das ausdrücklich ein zweites Mal "
+                           "bestätigen.", check=rep)
+        onion = b.get("restore_onion", rep["creator"])  # D2: backup.restore takes it only from a creator backup
+        if not isinstance(onion, bool):
+            raise ValidationError("restore_onion muss true oder false sein.")
+        self.restoring = True  # caller holds self.lock: no write and no ext API call runs meanwhile
+        try:
+            if self.network is not None:
+                self.network.stop()  # stays off afterwards (backup.restore sets network_enabled=False)
+            self.ext_stop()
+            out = backup.restore(self.dd, src, onion)
+            if self.dd.initialized:
+                SQLiteStorage(self.dd.db).close()  # read-write open applies schema migrations of an older backup
+        finally:
+            self.restoring = False
+            self.ext_sync()
+        self.dev_lock(b)  # remembered passwords belonged to the replaced wallets
+        return out
+
     def backup_now(self, b):
         if not self.dd.config().get("auto_backup_dir"):
             raise ValidationError("Kein Backup-Ordner festgelegt.")
@@ -720,16 +762,21 @@ class WriteApi:
         return {"installing": self._pending_update["latest"]}
 
 
-def _safe_name(name: str, fallback: str) -> str:
-    """File name for the user's own folder: no path separators or traversal."""
-    return "".join(c for c in name if c.isalnum() or c in " ._-()")[:120].strip(" .") or fallback
-
-
 def _str(body, name) -> str:
     v = body.get(name)
     if not isinstance(v, str) or not v:
         raise ValidationError(f"Feld {name!r} fehlt.")
     return v
+
+
+def _text(body, name, limit: int) -> str:
+    """Content field: whitespace-only counts as missing; limit in characters (as certs.FIELDS)."""
+    v = body.get(name)
+    if not isinstance(v, str) or not v.strip():
+        raise ValidationError(f"Feld {name!r} fehlt.")
+    if len(v.strip()) > limit:
+        raise ValidationError(f"Feld {name!r} ist zu lang (höchstens {limit} Zeichen).")
+    return v.strip()
 
 
 def _int(query, name, default):
@@ -823,6 +870,6 @@ def make_server(data_dir: DataDir, host: str = "127.0.0.1", port: int = 8765,
     if write is not None and (not token or len(token) < 32):
         raise ValueError("Schreibzugriff braucht ein starkes Sitzungs-Token.")
     srv = LocalServer((host, port), None)
-    srv.RequestHandlerClass = make_handler(Api(data_dir, write.network if write else None),
+    srv.RequestHandlerClass = make_handler(Api(data_dir, write.network if write else None, write),
                                            srv.server_address[1], write, token)
     return srv

@@ -13,10 +13,11 @@ import time
 import webbrowser
 from pathlib import Path
 
+from .chain import Blockchain
 from .explorer import WriteApi, make_server
 from .network import Network
 from .node import DataDir
-from .storage import SQLiteStorage
+from .storage import SQLiteStorage, integrity_cached
 
 
 def app_home() -> Path:
@@ -70,12 +71,26 @@ def _auto_block_loop(write: WriteApi, stop: threading.Event) -> None:
         write.auto_block_step()  # never raises; the last error is shown in settings
 
 
+def full_check(dd: DataDir) -> None:
+    """One full validation + integrity check at start (D4); read requests then use the cached result."""
+    try:
+        s = SQLiteStorage(dd.db, readonly=True)
+        try:
+            Blockchain(s).validate_chain(dd.config().get("genesis_hash"))
+            integrity_cached(s)
+        finally:
+            s.close()
+    except Exception:  # noqa: BLE001 – the dashboard runs the check again and shows the error
+        pass
+
+
 def main() -> int:
     home = app_home()
     dd = DataDir(home / "data")
     dd.root.mkdir(parents=True, exist_ok=True)
     if dd.initialized:
         SQLiteStorage(dd.db).close()  # opening read-write applies pending schema migrations after an update
+        threading.Thread(target=full_check, args=(dd,), daemon=True).start()
     token = secrets.token_urlsafe(32)
     write = WriteApi(dd, home / "backups", on_install=lambda p: run_installer_and_exit(p, write.network.stop),
                      export_dir=export_dir(), open_folder=open_folder)

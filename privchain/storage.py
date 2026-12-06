@@ -206,11 +206,12 @@ class SQLiteStorage:
         self.db.close()
 
 
-def integrity_cached(store: SQLiteStorage) -> str:
-    """integrity_check() for read requests: recomputed when the tip changed, at most every INTEGRITY_TTL."""
+def integrity_cached(store: SQLiteStorage, refresh: bool = False) -> str:
+    """integrity_check() for read requests: recomputed when the tip changed, at most every INTEGRITY_TTL.
+    refresh=True runs it now and stores the result (the "Vollständig prüfen" path)."""
     key, tip, now = os.path.realpath(store.path), store.tip(), time.monotonic()
     c = _INTEGRITY.get(key)
-    if c is None or (c[0] != tip and now - c[1] >= INTEGRITY_TTL):
+    if refresh or c is None or (c[0] != tip and now - c[1] >= INTEGRITY_TTL):
         c = _INTEGRITY[key] = (tip, now, store.integrity_check())
     return c[2]
 

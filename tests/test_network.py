@@ -125,6 +125,7 @@ class TwoNodesTest(unittest.TestCase):
         self.assertEqual(r["genesis"], self.a.config()["genesis_hash"])     # to compare out of band
         self.assertEqual(r["sync"]["received"], 1)                           # block 1 after genesis
         self.assertEqual(len(r["words"].split()), 24)
+        self.assertEqual(self.call(self.wb, "/api/join/confirm")[0], 200)     # genesis compared: writes unlocked
         # B is a follower: it cannot produce blocks
         st, err = self.call(self.wb, "/api/block", {"node_password": "x"})
         self.assertEqual(st, 400)
@@ -182,7 +183,7 @@ class TwoNodesTest(unittest.TestCase):
 
     def test_join_cancel_keeps_files(self):
         self.call(self.wb, "/api/join", {"peer": self.addr_a, "wallet_password": "walletpass2"})
-        self.assertEqual(self.call(self.wa, "/api/join/cancel")[0], 400)          # the creator cannot cancel
+        self.assertEqual(self.call(self.wa, "/api/join/cancel")[0], 409)          # the creator cannot cancel
         self.assertEqual(self.call(self.wb, "/api/join/cancel")[0], 200)
         self.assertFalse(self.b.initialized)
         self.assertEqual(len(list(self.b.root.glob("*.rejected-*"))), 3)          # set aside, not deleted
