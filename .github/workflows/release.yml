@@ -47,6 +47,12 @@ jobs:
       contents: read
     env:
       VERSION: ${{ needs.check.outputs.version }}
+      # Pinned third-party binaries; bump procedure in docs/SUPPLY_CHAIN.md. A wrong or missing
+      # SHA-256 makes the build fail – there is no fallback to an unverified download.
+      TOR_VERSION: "16.0.3"
+      TOR_SHA256: "b70cabe2b93b5b1fd144466e42afaabe7a1a470228912657b3b5776e9cb7a9f1"
+      INNO_VERSION: "6.7.1"
+      INNO_SHA256: "4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -54,6 +60,12 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
+      - name: Check binary pins
+        shell: bash
+        run: |
+          for H in "$TOR_SHA256" "$INNO_SHA256"; do
+            [[ "$H" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::TOR_SHA256/INNO_SHA256 not pinned – see docs/SUPPLY_CHAIN.md"; exit 1; }
+          done
       - name: Install pinned build dependencies
         env:
           # also pins setuptools inside the isolated build env of the one sdist (proxy-tools)
@@ -72,16 +84,18 @@ jobs:
           if (-not (Test-Path dist\PrivChain\_internal\privchain\static\jsQR.js)) { exit 1 }
           $p = Start-Process -FilePath dist\PrivChain\PrivChain.exe -ArgumentList "--selftest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "frozen selftest failed: $($p.ExitCode)"; exit 1 }
-      - name: Bundle Tor (only if signed by the Tor Browser Developers key)
+      - name: Bundle Tor (pinned SHA-256 and signed by the Tor Browser Developers key)
         shell: bash
         run: |
           set -euo pipefail
-          BASE=https://dist.torproject.org/torbrowser
-          VER=$(curl -fsSL "$BASE/" | grep -oE 'href="[0-9]+\.[0-9]+(\.[0-9]+)*/"' | grep -oE '[0-9]+(\.[0-9]+)+' | sort -V | tail -1)
-          F="tor-expert-bundle-windows-x86_64-$VER.tar.gz"
-          echo "Tor Expert Bundle $VER"
-          curl -fsSLO "$BASE/$VER/$F"
-          curl -fsSLO "$BASE/$VER/$F.asc"
+          F="tor-expert-bundle-windows-x86_64-$TOR_VERSION.tar.gz"
+          echo "Tor Expert Bundle $TOR_VERSION"
+          # dist.torproject.org drops old versions; the archive keeps them (same files, same signature)
+          for BASE in https://dist.torproject.org/torbrowser https://archive.torproject.org/tor-package-archive/torbrowser; do
+            if curl -fsSLO "$BASE/$TOR_VERSION/$F" && curl -fsSLO "$BASE/$TOR_VERSION/$F.asc"; then break; fi
+            rm -f "$F" "$F.asc"
+          done
+          echo "$TOR_SHA256  $F" | sha256sum -c -
           # official key: https://support.torproject.org/tbb/how-to-verify-signature/
           gpg --batch --auto-key-locate nodefault,wkd --locate-keys torbrowser@torproject.org
           gpg --batch --status-fd 1 --verify "$F.asc" "$F" | tee gpg.out
@@ -91,12 +105,26 @@ jobs:
           mkdir -p dist/PrivChain/tor
           cp -r torx/tor/* dist/PrivChain/tor/
           dist/PrivChain/tor/tor.exe --version
+      - name: Install pinned Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = "$env:RUNNER_TEMP\innosetup-$env:INNO_VERSION.exe"
+          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-$($env:INNO_VERSION.Replace('.','_'))/innosetup-$env:INNO_VERSION.exe" -OutFile $setup
+          $h = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
+          if ($h -ne $env:INNO_SHA256) { Write-Error "Inno Setup SHA-256 mismatch: $h"; exit 1 }
+          $dir = "$env:RUNNER_TEMP\inno"
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/CURRENTUSER","/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "Inno Setup install failed: $($p.ExitCode)"; exit 1 }
+          # never use a preinstalled copy: only an ISCC.exe that reports the pinned version
+          $vi = (Get-Item "$dir\ISCC.exe").VersionInfo
+          $v = "$($vi.FileMajorPart).$($vi.FileMinorPart).$($vi.FileBuildPart)"
+          if ($v -ne $env:INNO_VERSION) { Write-Error "ISCC reports $v, pinned $env:INNO_VERSION"; exit 1 }
+          "ISCC=$dir\ISCC.exe" >> $env:GITHUB_ENV
       - name: Build installer
         shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc "/DMyAppVersion=$env:VERSION" packaging\installer.iss
+          & $env:ISCC "/DMyAppVersion=$env:VERSION" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
