@@ -1,4 +1,4 @@
-# Threat Model (Stand 1.12)
+# Threat Model (Stand 1.13)
 
 ## Schutzgüter
 1. Integrität der Blockchain-Daten
@@ -32,7 +32,7 @@ OpenTimestamps läuft in der App bei eingeschaltetem Netzwerk über Tor, sonst d
 | 12 | Supply Chain | minimiert | drei Laufzeitabhängigkeiten (`cryptography`, `opentimestamps`, `mnemonic`), dazu `pywebview` nur in der Desktop-App und Tor (signaturgeprüft) nur im Windows-Installer. Explorer ohne CDN, Fonts oder externe Skripte. Updates nur signiert und nach Zustimmung. Signatur-Secret nur im isolierten Signier-Job, Actions per Commit-SHA, Build- und CI-Abhängigkeiten mit Hashes, Tor und Inno Setup mit fester Version und SHA-256 gepinnt (siehe SUPPLY_CHAIN.md). **Grenze:** Wer das GitHub-Konto mit dem Signatur-Secret übernimmt, kann Updates signieren, deshalb 2FA. Siehe SECURITY.md. |
 | 13 | Wiederholung auf einer anderen Blockchain (Replay) | geschützt (v2) / **nicht** (v1) | Transaktionen v2 signieren den Genesis-Hash mit. Eine Kopie ist auf jeder anderen PrivChain-Blockchain ungültig. **Grenze:** v1-Transaktionen (von Teilnehmern mit 1.8–1.11) werden weiter angenommen und sind auf anderen Blockchains wiederholbar (Entscheidung U9, Ablehnung neuer v1 frühestens in 1.13). |
 | 14 | Vorweggenommenes Zertifikat (Front-Running) | geschützt (v2) | Der Fingerabdruck v2 enthält den Schlüssel des Ausstellers. Wer einen ausstehenden Fingerabdruck kopiert und unter eigenem Schlüssel einreicht, erzeugt einen eigenen, nutzlosen Eintrag. Das echte Zertifikat wird trotzdem registriert und `verify` nennt den echten Aussteller. Zertifikate v1 bleiben global eindeutig wie bisher. |
-| 15 | Zugriff auf Datenordner oder Backup (Peer-Liste) | **nicht geschützt** | Die Peers (Onion-Adressen) stehen im Klartext in `node.json` (`peers`), geschrieben beim Beitreten und bei „Peer hinzufügen“. `node.json` ist in jedem manuellen und automatischen Backup. Wer Ordner oder Backup sieht, weiß, mit welchen Nodes dieser Node spricht. Nicht verschlüsselt, weil der Abgleich im Hintergrund auch bei gesperrter Wallet laufen muss (Entscheidung U4). Abhilfe: Festplattenverschlüsselung, Backups nur auf verschlüsselten Datenträgern. |
+| 15 | Zugriff auf Datenordner oder Backup (Peer-Liste) | **nicht geschützt** | Die Peers (Onion-Adressen) stehen im Klartext in `node.json` (`peers`), geschrieben beim Beitreten und bei „Peer hinzufügen“. `node.json` ist in jedem manuellen und automatischen Backup. Wer Ordner oder Backup sieht, weiß, mit welchen Nodes dieser Node spricht. Seit 1.13 enthält jedes Backup auch `tor/hs`, den privaten Schlüssel der Onion-Adresse (unverschlüsselt, wie im Datenordner): Wer ihn hat, kann unter dieser Adresse auftreten, solange der echte Node offline ist. Nicht verschlüsselt, weil der Abgleich im Hintergrund auch bei gesperrter Wallet laufen muss (Entscheidung U4). Abhilfe: Festplattenverschlüsselung, Backups nur auf verschlüsselten Datenträgern. |
 | 16 | Spam über das P2P-Netz | reduziert | Pro Tor-Verbindung höchstens 10 angenommene Transaktionen pro Minute, insgesamt höchstens 60. Der Onion-Service gibt dafür die Circuit-ID weiter (`HiddenServiceExportCircuitID`), höchstens 32 Streams pro Circuit. **Grenze:** Ein Angreifer kann neue Circuits öffnen. Das Limit pro Circuit verhindert nur, dass ein einzelner Peer alle anderen aussperrt. Die echte Grenze sind die 60 pro Minute und `MAX_MEMPOOL`. |
 
 ## Netzwerk
@@ -41,6 +41,8 @@ OpenTimestamps läuft in der App bei eingeschaltetem Netzwerk über Tor, sonst d
   (Zensur) und muss online sein, damit Transaktionen bestätigt werden. Abhilfe: mehrere Authorities (Multi-Authority-PoA, siehe Roadmap im README).
 - **Erstkontakt (Trust on first use):** Beim Beitreten wird der Genesis-Hash angezeigt und muss außerhalb der App
   verglichen werden. Danach ist er gepinnt, eine untergeschobene andere Blockchain wird bei jedem Abgleich erkannt.
+  Seit 1.13 sperrt der Node alle Schreibaktionen, bis der Nutzer den Hash bestätigt (`join_pending` in `node.json`,
+  übersteht einen Neustart). **Grenze:** Die App kann nicht prüfen, ob wirklich verglichen wurde.
 - **Onion-Adresse:** Sie ist an den Node gebunden (Schlüssel im Datenordner unter `tor/`), nicht an eine Person.
   Wer sie kennt, kann die (öffentlichen) Blöcke abrufen und Transaktionen einreichen, nichts weiter.
   Seit 1.12 veröffentlicht nur der Ersteller einen Onion-Service, Teilnehmer nur mit `publish_onion: true` (Schalter

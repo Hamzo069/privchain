@@ -3,6 +3,116 @@
 Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur, wenn du es erlaubt hast
 (siehe [README](README.md#automatische-updates)).
 
+## 1.13.0 – Fehlerbehebungen, Wiederherstellung in der App, schnellerer Abgleich
+
+Transaktions- und Blockformat bleiben unverändert, ebenso das P2P-Protokoll. 1.12 und 1.13 gleichen miteinander ab.
+
+**Nach dem Update**
+- **Neues Backup machen.** Backups von vor 1.13 enthalten den Onion-Schlüssel (`tor/hs`) nicht. Stellt der Ersteller
+  so ein Backup auf einem neuen PC wieder her, bekommt er eine neue `.onion`-Adresse und muss sie allen Teilnehmern
+  geben. Neue Backups enthalten ihn. Bewahr sie so sicher auf wie den Datenordner: Wer das Backup hat, kann unter
+  deiner Onion-Adresse auftreten.
+- **Wiederherstellen behält die alten Daten.** Der bisherige Stand wird in `<name>.before-restore-<Zeit>` umbenannt,
+  nicht gelöscht. Wenn alles passt, kannst du diese Dateien und Ordner selbst löschen.
+- **Nach dem Wiederherstellen ist das Netzwerk aus.** Schalte es unter **Netzwerk** wieder ein. Läuft der alte PC
+  noch mit derselben Onion-Adresse, schalte dort vorher das Netzwerk aus.
+- **Beitreten braucht eine Bestätigung.** Nach dem Beitreten bleiben alle Schreibaktionen gesperrt, bis du „Genesis-Hash
+  stimmt, bestätigen“ wählst. Bereits beigetretene Nodes sind nicht betroffen.
+- **Skripte prüfen, die Exit-Codes von `privchain` auswerten.** Interne Fehler enden jetzt mit 70 statt mit einem
+  Python-Traceback (Exit 1). Fehlende Dateien, Netzwerk- und Datenbankfehler enden mit 1 und einer Meldung. `validate`
+  und `verify` melden eine ungültige Blockchain weiter mit 2. Alle Codes: `privchain --help` oder README.
+- **`privchain backup` ohne Ziel** schreibt jetzt nach `<datenordner>/backups/` statt in den aktuellen Ordner.
+- **PDFs sind größer:** Ein Zertifikat hat jetzt etwa 41 KB statt etwa 2 KB, weil die Schrift eingebettet ist.
+
+**Leistung**
+- Abgleich: Jeder empfangene Block wird nur noch gegen den gespeicherten Zustand geprüft, statt die ganze Blockchain
+  nachzuspielen. Gemessen mit 10.000 Transaktionen in 500 Blöcken: 500 Blöcke abgleichen 7,8 s → 1,5 s.
+- Dashboard, Nachweise und Export prüfen nicht mehr bei jedem Aufruf alle Blöcke. Die App prüft beim Start einmal
+  vollständig, danach nur neue Blöcke. Gleiche Messung: Prüfergebnis abrufen vorher etwa 1,35 s, jetzt unter 1 ms,
+  mit einem neuen Block etwa 1 ms.
+  Die Datenbank-Integritätsprüfung läuft für Anzeigen höchstens alle 10 Minuten und nur nach neuen Blöcken.
+- Neu auf dem Dashboard: **Vollständig prüfen** prüft sofort jeden Block und die ganze Datenbank. Daneben steht, wann
+  zuletzt vollständig geprüft wurde. `privchain validate` prüft weiter immer vollständig.
+- Ein Block wird zuerst mit den günstigen Prüfungen geprüft (Merkle-Root, Block-Hash, Blocksignatur), erst danach die
+  Signaturen aller Transaktionen.
+
+**Netzwerk**
+- Aus- und schnelles Wiedereinschalten startet keinen zweiten Abgleich mehr. Start und Stopp laufen nacheinander.
+- `node.json` ist zwischen App und Kommandozeile mit einer Dateisperre geschützt. Kann das Laufwerk keine Sperre
+  (manche Netzlaufwerke), arbeitet PrivChain mit einer Warnung ohne sie weiter.
+- Schlägt ein Beitritt fehl, ist das Netzwerk danach wieder aus, wenn es vorher aus war.
+- Der Vergleich des Genesis-Hashes beim Beitreten lässt sich nicht mehr durch Neuladen überspringen. Die App merkt sich
+  den offenen Beitritt in `node.json`.
+- „Abbrechen“ beim Beitreten geht nur noch, solange der Beitritt auf Bestätigung wartet. Vorher konnte ein Teilnehmer
+  damit jederzeit seine Blockchain und sein Wallet wegbenennen.
+
+**Backup/Wiederherstellung**
+- Backups enthalten `tor/hs` (Onion-Schlüssel).
+- Neu in der App: **Einstellungen → Aus Backup wiederherstellen**. Die App prüft das Backup zuerst und zeigt Blöcke,
+  Genesis-Hash, Inhalt und ob es ein Ersteller-Backup ist. Ersetzt wird erst nach deiner Bestätigung.
+- Wiederhergestellt werden Blockchain, Wallets, `node.json`, `ots/`, `certs/`, `notary/` und – nur aus einem Backup des
+  Erstellers (mit `node.wallet`) – die Onion-Adresse. Vorher ersetzte `privchain restore` nur die Datenbank.
+- Wiederherstellen geht mehrmals hintereinander. Vorher brach es ab, wenn `chain.db.before-restore` schon existierte.
+- Schlägt das Ersetzen fehl, kommt der alte Stand zurück.
+- Ein Backup einer anderen Blockchain lässt sich nur nach einer zweiten Bestätigung wiederherstellen.
+- Was im Backup fehlt, bleibt nicht zurück: Ein Teilnehmer-Backup über einem Ersteller-Node benennt auch den alten
+  `node.wallet` um, sonst hätte die App mit einem fremden Schlüssel als Ersteller weitergearbeitet.
+- Ein Abgleich, der beim Ausschalten noch lief, schreibt nicht mehr in eine inzwischen ersetzte Blockchain.
+
+**Eingaben**
+- Token erstellen legt erst nach gültiger Eingabe neue Schlüssel im Wallet an.
+- Eine Datentransaktion nur aus Leerzeichen lehnen App und Kommandozeile ab. Token-Name und -Kürzel werden ohne Leerzeichen am Rand
+  signiert.
+- Zertifikate: Die Eingabefelder der App haben dieselben Längengrenzen wie der Server (Aussteller 80, Titel 120,
+  Empfänger 120, Details 1000 Zeichen). Vorher ließ die App bei Details bis zu 4096 Zeichen zu. Die Details haben
+  einen Zeichenzähler.
+- Adressen in Großbuchstaben (`PC1…`) werden angenommen und klein geschrieben.
+- Die App notarisiert eine bereits notarisierte Datei nicht noch einmal, auch nicht bei Doppelklick oder aus einem
+  zweiten Tab. Erneut notarisieren geht nur ausdrücklich. Die Schnittstelle für externe Apps (`/ext/v1/notarize`)
+  legt aus Kompatibilitätsgründen weiter eine neue Notarisierung an.
+- Die Zertifikatsliste zeigt die Transaktion und sortiert gleiche Tage stabil. Zwei Zertifikate mit gleichem Titel
+  am selben Tag sind unterscheidbar.
+
+**PDF**
+- Texte in Nachweisen und Zertifikaten verwenden die mitgelieferte Schrift DejaVu Sans. Namen wie Łukasz, Ağaoğlu oder in
+  kyrillischer Schrift erscheinen richtig statt mit „?“. Eingebettet werden nur die benutzten Zeichen.
+- Fehlt der Schrift ein Zeichen, wird das Zertifikat (App und Kommandozeile) mit „Diese Zeichen kann das PDF noch nicht darstellen: …“
+  abgelehnt, statt „?“ zu drucken.
+- Lizenz der Schrift: `privchain/fonts/LICENSE-DejaVu.txt`.
+
+**Kommandozeile**
+- Saubere Fehlermeldungen statt Traceback bei fehlenden Dateien, Datenbank-, Netzwerk- und Eingabefehlern.
+  Vollständige Meldung mit `PRIVCHAIN_DEBUG=1`.
+- Exit-Codes festgelegt und in `privchain --help` beschrieben: 0 OK, 1 Fehler, 2 Aufruf falsch bzw. Blockchain
+  ungültig, 3 nicht gefunden, 4 Zertifikat widerrufen, 70 interner Fehler, 130 abgebrochen.
+- Neu: `privchain cert issue`, `privchain cert revoke`, `privchain wallet words show`.
+- `privchain restore` stellt alles wieder her wie die App, mit Rückfrage. Optionen: `--yes`, `--onion`/`--no-onion`,
+  `--other-chain`.
+- `privchain notarize` verweigert eine bereits notarisierte Datei auch dann, wenn die App sie gleichzeitig notarisiert.
+- Solange ein Beitritt auf Bestätigung wartet, lehnt auch die Kommandozeile Schreibbefehle ab (wie die App).
+
+**Oberfläche**
+- Ein langsamer Seitenaufbau überzeichnet nach einem Seitenwechsel nicht mehr die neue Seite.
+- Alle Fehler erscheinen als Meldung, auch beim Beitreten, beim Update-Schalter und wenn der Server keine JSON-Antwort
+  schickt.
+- Neue Seite „Genesis-Hash vergleichen“ nach dem Beitreten, Wiederherstellen unter Einstellungen, „Vollständig prüfen“
+  auf dem Dashboard.
+
+**Tests**
+- Neue Tests je Themenblock: `tests/test_perf_113.py`, `test_net_113.py`, `test_backup_113.py`, `test_input_113.py`,
+  `test_pdf_113.py`, `test_cli_113.py`, `test_api_113.py`, `test_ui_113.py`.
+- Messskript für den Abgleich: `tools/bench_sync.py`.
+- Release-Build: Der Smoke-Test prüft, dass die Schrift im Paket liegt.
+
+**Bekannte Grenzen**
+- Ein Block unterhalb des letzten Blocks, der direkt in der Datenbank geändert wurde, fällt erst bei der nächsten
+  vollständigen Prüfung auf: beim App-Start, mit „Vollständig prüfen“ oder `privchain validate`.
+- Unter Windows lässt sich eine Datei, die ein anderes Programm offen hat, nicht umbenennen. Das Wiederherstellen
+  bricht dann mit „… ist gesperrt (noch geöffnet)“ ab und lässt die Daten unverändert.
+- Getestet wurde mit lokalen Test-Peers ohne Tor. Abgleich, Beitritt und Wiederherstellen der Onion-Adresse über das
+  echte Tor-Netz sind für 1.13 nicht getestet.
+- Die App kann nicht prüfen, ob du den Genesis-Hash wirklich mit dem Ersteller verglichen hast.
+
 ## 1.12.0 – Datenschutz und Protokoll-Sicherheit
 
 **Nach dem Update**

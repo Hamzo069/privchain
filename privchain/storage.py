@@ -6,7 +6,6 @@ so the database can be inspected and re-verified with any SQLite tool – the `t
 table is only an index into the block JSON, not a second source of truth.
 """
 import os
-import shutil
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -229,16 +228,3 @@ def _digest(tx: dict) -> str | None:
     if tx.get("type") == "notary" and isinstance(tx.get("payload"), dict):
         return tx["payload"].get("commit" if tx.get("version") == 2 else "sha256")  # v2: salted commitment
     return None
-
-
-def replace_database(src: str | Path, dest: str | Path) -> Path | None:
-    """Copy src over dest, keeping the old dest as *.before-restore. Returns that path."""
-    src, dest = Path(src), Path(dest)
-    old = None
-    if dest.exists():
-        old = dest.with_suffix(dest.suffix + ".before-restore")
-        if old.exists():
-            raise StorageError(f"{old} exists; move it away first")
-        dest.replace(old)
-    shutil.copyfile(src, dest)
-    return old

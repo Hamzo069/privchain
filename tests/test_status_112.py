@@ -56,9 +56,9 @@ class StatusTest(unittest.TestCase):
         self.assertIn("nicht veröffentlicht", line)
 
     def test_version(self):
-        self.assertEqual(privchain.__version__, "1.12.0")
+        self.assertEqual(privchain.__version__, "1.13.0")
         root = Path(__file__).resolve().parent.parent
-        self.assertEqual(tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"], "1.12.0")
+        self.assertEqual(tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"], "1.13.0")
 
 
 if __name__ == "__main__":

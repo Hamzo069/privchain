@@ -55,11 +55,21 @@
 - Der Genesis-Block (Höhe 0, prev_hash = 0…0) enthält in `extra` die Konsens-Engine und die Authority-Liste.
 
 ### Validierung eines Blocks (`chain.validate_block`)
-Feldsatz und Version → Höhe = Vorgänger + 1 → `prev_hash` = Hash des Vorgängers →
-Zeitstempel ≥ Vorgänger und ≤ jetzt + 120 s → jede Transaktion einzeln (ID, Signatur, Typ) →
-keine doppelte Transaktion in der Blockchain → Merkle Root → Block-Hash neu berechnet → Konsenssignatur.
+Feldsatz und Version → Größe → Höhe = Vorgänger + 1 → `prev_hash` = Hash des Vorgängers →
+Zeitstempel ≥ Vorgänger und ≤ jetzt + 120 s → Bindung der v2-Transaktionen an diese Blockchain → Merkle Root →
+Block-Hash neu berechnet → Konsenssignatur → jede Transaktion einzeln (ID, Signatur, Typ) → keine doppelte
+Transaktion in der Blockchain → Ledger-Regeln. Seit 1.13 kommen die günstigen Prüfungen zuerst: Ein gefälschter Block
+scheitert an einer Signatur statt an bis zu tausend. Bei einem mehrfach kaputten Block kann deshalb ein anderer Fehler
+gemeldet werden als vorher, angenommen wird weiterhin genau dasselbe.
 `validate_chain` macht das für jeden Block aus den **rohen gespeicherten Daten** und vergleicht zusätzlich den
 Genesis-Hash mit dem in `node.json` gepinnten Wert.
+
+**Gecachte Prüfung (ab 1.13):** Leseanfragen der App (Dashboard, Nachweise, Export) nutzen `Blockchain.validation()`:
+das Ergebnis der letzten vollständigen Prüfung, ergänzt um die seitdem neuen Blöcke. Schlüssel ist der echte Pfad der
+Datenbank, Höhe und Tip-Hash. Vollständig geprüft wird beim App-Start (im Hintergrund), mit „Vollständig prüfen“
+(`/api/validate?full=1`) und mit `privchain validate`. `integrity_check` läuft für Leseanfragen erneut, wenn sich der
+Tip geändert hat, höchstens alle 10 Minuten (`storage.integrity_cached`). **Grenze:** Ein Block unterhalb des Tips, der
+direkt in der Datenbank geändert wurde, fällt erst bei der nächsten vollständigen Prüfung auf.
 
 ## Module
 | Modul | Aufgabe | Erweiterung |
@@ -69,15 +79,17 @@ Genesis-Hash mit dem in `node.json` gepinnten Wert.
 | `tx.py` | Transaktionen, Adressen, Typ-Registry | `@register_type` |
 | `block.py` | Header-Hash, Merkle Root | `extra`, `BLOCK_VERSION` |
 | `consensus.py` | `Consensus`-Interface, `ProofOfAuthority` | neue Klasse + `ENGINES` |
-| `chain.py` | Genesis, Mempool, Blockproduktion, Validierung | – |
+| `chain.py` | Genesis, Mempool, Blockproduktion, Validierung, Zustands- und Prüf-Cache | – |
 | `storage.py` | SQLite, Migrationen, Backup | anderer Backend mit gleichen Methoden |
+| `backup.py` | Backup prüfen (`check`) und wiederherstellen (`restore`), gemeinsam für App und CLI | – |
+| `filelock.py` | Dateisperre für `node.json` zwischen App und CLI | – |
 | `wallet.py` | verschlüsselter Key-Store | neue Formatversion |
 | `ledger.py` | Kontostände und Zertifikatsstatus, berechnet durch Nachspielen aller Blöcke | Regel je Transaktionstyp |
 | `tokens.py` | Token-Operationen der Wallet, gemeinsam für App und CLI | – |
 | `certs.py` | Zertifikate ausstellen, prüfen, widerrufen | – |
 | `anchor.py` | optionale Bitcoin-Verankerung über OpenTimestamps, bei eingeschaltetem Netzwerk über Tor (`TorCalendar`), „Alle aktualisieren“ einzeln mit 10–60 s Pause (`refresh_all`) | – |
 | `notary.py` | Notarisierung v2 mit Salt: erzeugen, lokale Salt-Ablage `notary/<datei-hash>.json`, Suche mit bekannten oder angegebenen Salts, Nachweis-JSON (`privchain-notary-proof`) | – |
-| `report.py` | einseitiger PDF-Nachweis ohne zusätzliche Abhängigkeiten | – |
+| `report.py`, `ttf.py`, `fonts/` | einseitiger PDF-Nachweis ohne zusätzliche Abhängigkeiten. Schrift DejaVu Sans als Teilmenge eingebettet (ab 1.13), die Schriftdateien werden vor dem Lesen per SHA-256 geprüft | – |
 | `explorer.py`, `static/` | lokale Lese-API und Web-UI, Schreib-API der Desktop-App | – |
 | `extapi.py` | API für externe Apps, nur auf 127.0.0.1, geschützt durch API-Schlüssel | – |
 | `app.py` | Desktop-App: lokaler Server und eigenes Fenster (pywebview) | – |
@@ -97,8 +109,10 @@ Genesis-Hash mit dem in `node.json` gepinnten Wert.
 ### Zustand (Ledger)
 `ledger.py` berechnet Kontostände durch Nachspielen aller Blöcke. Gespeichert wird kein Zustand, die Blöcke sind die
 einzige Wahrheit. `validate_block` wendet jeden Block auf eine Kopie des Zustands an, und nur gültige Blöcke ändern ihn.
-Damit prüfen Einreichen, Blockproduktion und `validate_chain` dieselben Regeln. Abkürzung: Der Zustand wird bei jedem
-Aufruf neu berechnet (O(Anzahl der Blöcke)). Ein Zwischenspeicher kommt, wenn Blockchains groß werden.
+Damit prüfen Einreichen, Blockproduktion und `validate_chain` dieselben Regeln. Seit 1.13 hält `chain.py` den Zustand
+pro Datenbank im Speicher (`ChainState`, Schlüssel: echter Pfad, Höhe, Tip-Hash) und erweitert ihn Block für Block.
+Neu berechnet wird er nur, wenn der gespeicherte Tip nicht mehr zur Blockchain gehört. Abgleich, Einreichen und
+Blockproduktion spielen dadurch nicht mehr pro Block die ganze Blockchain nach.
 
 ## Speicherung
 SQLite mit `PRAGMA synchronous=FULL`. Blöcke werden als kanonisches JSON gespeichert. Die Tabelle `txs` ist nur
