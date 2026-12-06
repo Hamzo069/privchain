@@ -25,6 +25,7 @@ import os
 import secrets
 import ssl
 import threading
+import time
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
@@ -240,6 +241,17 @@ def random_delay(bounds: tuple[int, int]) -> float:
     return lo + secrets.randbelow((hi - lo) * 1000 + 1) / 1000
 
 
+def _retry_locked(fn):
+    """Windows: a proof being replaced in the background is briefly locked for readers and writers. Retry for ~1 s."""
+    for i in range(20):
+        try:
+            return fn()
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.05)
+
+
 class AnchorStore:
     """One .ots proof per file hash in <data>/ots/. Writes are atomic."""
 
@@ -253,7 +265,7 @@ class AnchorStore:
 
     def get(self, file_sha256: str) -> bytes | None:
         p = self.path(file_sha256)
-        return p.read_bytes() if p.exists() else None
+        return _retry_locked(p.read_bytes) if p.exists() else None
 
     def put(self, file_sha256: str, data: bytes) -> None:
         if info(data)["file_sha256"] != file_sha256:
@@ -261,14 +273,14 @@ class AnchorStore:
         self.root.mkdir(parents=True, exist_ok=True)
         tmp = self.path(file_sha256).with_suffix(".tmp")
         tmp.write_bytes(data)
-        os.replace(tmp, self.path(file_sha256))
+        _retry_locked(lambda: os.replace(tmp, self.path(file_sha256)))
 
     def all(self) -> list[str]:
         return sorted(p.stem for p in self.root.glob("*.ots")) if self.root.exists() else []
 
     def get_verification(self, file_sha256: str) -> dict | None:
         p = self.path(file_sha256).with_suffix(".json")
-        return json.loads(p.read_text()) if p.exists() else None
+        return json.loads(_retry_locked(p.read_text)) if p.exists() else None
 
     def put_verification(self, file_sha256: str, result: dict) -> None:
         self.path(file_sha256).with_suffix(".json").write_text(json.dumps(result))

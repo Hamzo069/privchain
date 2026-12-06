@@ -101,3 +101,25 @@ class NotaryLookupVersionTest(KdfFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnchorStoreWindowsLockTest(unittest.TestCase):
+    # Windows: reading a proof while the background refresh replaces it raised PermissionError (GET /api/anchors → 500)
+    def test_locked_proof_is_retried(self):
+        import tempfile
+        from pathlib import Path
+        from privchain import anchor
+        with tempfile.TemporaryDirectory() as d:
+            store = anchor.AnchorStore(Path(d))
+            p = store.path("a" * 64)
+            p.write_bytes(b"x")
+            real, calls = Path.read_bytes, []
+
+            def flaky(self):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise PermissionError(32, "in use")
+                return real(self)
+            with mock.patch.object(Path, "read_bytes", flaky), mock.patch.object(anchor.time, "sleep"):
+                self.assertEqual(store.get("a" * 64), b"x")
+            self.assertEqual(len(calls), 2)
