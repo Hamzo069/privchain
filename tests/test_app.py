@@ -3,6 +3,7 @@ import http.client
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -103,7 +104,12 @@ class AppApiTest(unittest.TestCase):
             self.assertEqual(self.req("POST", "/api/anchor", {"sha256": h})[0], 400)       # already anchored
             self.assertFalse(self.req("POST", "/api/anchor/refresh", {"sha256": h})[1]["anchors"][0]["complete"])
             FakeCalendar.ready = True
-            self.assertTrue(self.req("POST", "/api/anchor/refresh")[1]["anchors"][0]["complete"])
+            self.assertEqual(self.req("POST", "/api/anchor/refresh")[1], {"started": True, "count": 1})  # background
+            for _ in range(100):
+                if self.req("GET", "/api/anchors")[1]["anchors"][0]["complete"]:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(self.req("GET", "/api/anchors")[1]["anchors"][0]["complete"])
         self.assertEqual(self.req("GET", f"/api/notary/{h}")[1]["anchor"]["bitcoin_heights"], [870123])
         self.assertEqual(len(self.req("GET", "/api/anchors")[1]["anchors"]), 1)
         st, ex = self.req("POST", "/api/export", {"sha256": h, "name": "../Vertrag (2026).pdf"})

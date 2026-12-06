@@ -18,6 +18,7 @@ from .serialize import canonical
 from .wallet import Wallet
 
 FORMAT = "privchain-certificate"
+INDEX_FORMAT = "privchain-certificate-index"
 DOMAIN = b"privchain/cert/v1"
 DOMAIN_V2 = b"privchain/cert/v2"
 FIELDS = {"issuer_name": 80, "title": 120, "holder": 120, "details": 1000, "issued": 10, "salt": 32}
@@ -70,9 +71,45 @@ def issue(chain: Blockchain, wallet: Wallet, store_dir: Path, issuer_name: str, 
     chain.submit(t)
     doc = {"format": FORMAT, "version": 2, "content": content, "tx": t["id"],
            "issuer_address": txm.address(key.public_hex), "issuer_public_key": key.public_hex}
-    store_dir.mkdir(parents=True, exist_ok=True)  # local copy, only for the issuer's own list
-    (store_dir / f"{t['id']}.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_index(store_dir, doc)  # the full doc (names, salt) goes only to the caller / export folder
     return doc
+
+
+def _write_index(store_dir: Path, doc: dict) -> Path:
+    """Reduced local copy for the issuer's own list: title + tx, no names, details or salt (GDPR, U5)."""
+    index = {"format": INDEX_FORMAT, "version": 1, "tx": doc["tx"], "digest": _ledger_key(doc)[0],
+             "cert_version": 2 if doc.get("version") == 2 else 1, "issuer_address": doc.get("issuer_address"),
+             "title": doc["content"]["title"], "issued": doc["content"]["issued"]}
+    Path(store_dir).mkdir(parents=True, exist_ok=True)
+    f = Path(store_dir) / f"{doc['tx']}.json"
+    f.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+    return f
+
+
+def delete_local(store_dir: Path, export_dir: Path | None, tx: str) -> dict:
+    """"Lokale Kopie löschen": a legacy full copy is rewritten as reduced index (the index holds no personal data
+    and stays, so the certificate can still be revoked); certificate files directly in export_dir whose JSON
+    names this tx are deleted with their PDF."""
+    if not txm._hex64_lower(tx):
+        raise ValidationError("Ungültige Transaktions-ID.")
+    f, deleted = Path(store_dir) / f"{tx}.json", []
+    reduced = f.exists()
+    if reduced:
+        old = json.loads(f.read_text(encoding="utf-8"))
+        if old.get("format") == FORMAT:
+            _write_index(store_dir, old)
+    for j in sorted(Path(export_dir).glob("*.json")) if export_dir and Path(export_dir).is_dir() else []:
+        try:
+            doc = None if j.is_symlink() else json.loads(j.read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # foreign or broken file in the user's folder: leave it alone
+            continue
+        if not isinstance(doc, dict) or doc.get("format") != FORMAT or doc.get("tx") != tx:
+            continue
+        for p in (j, j.with_suffix(".pdf")):
+            if p.is_file() and not p.is_symlink():
+                p.unlink()
+                deleted.append(str(p))
+    return {"reduced": reduced, "deleted": deleted}
 
 
 def revoke(chain: Blockchain, wallet: Wallet, cert_tx: str) -> dict:
@@ -106,9 +143,14 @@ def issued_list(store, store_dir: Path) -> list[dict]:
     out = []
     for f in sorted(Path(store_dir).glob("*.json")) if Path(store_dir).exists() else []:
         doc = json.loads(f.read_text(encoding="utf-8"))
-        cert = led.certs.get(_ledger_key(doc)[1])
-        out.append({"tx": doc["tx"], "title": doc["content"]["title"], "holder": doc["content"]["holder"],
-                    "issued": doc["content"]["issued"],
+        legacy = doc.get("format") == FORMAT  # full copy written before 1.12 (names + salt)
+        if legacy:
+            key, c = _ledger_key(doc)[1], doc["content"]
+        else:
+            key, c = cert_key(doc["digest"], doc["issuer_address"] if doc.get("cert_version") == 2 else None), doc
+        cert = led.certs.get(key)
+        out.append({"tx": doc["tx"], "title": c["title"], "holder": c["holder"] if legacy else None,
+                    "issued": c["issued"], "legacy_plaintext": legacy,
                     "status": "revoked" if cert and cert["revoked_by"] else "valid" if cert else "unknown"})
     return sorted(out, key=lambda c: c["issued"], reverse=True)
 

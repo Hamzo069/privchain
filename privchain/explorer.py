@@ -182,6 +182,7 @@ class WriteApi:
         self._dev = {"wallet_password": None, "node_password": None}
         self._ext_srv, self._ext_error = None, None  # loopback server for external apps (privchain.extapi)
         self._auto = {"last_run": None, "last_block": None, "last_error": None}
+        self._ots_thread = None  # background "update all" of OpenTimestamps proofs
 
     def handle(self, path: str, body: dict):
         # network actions can take a minute over Tor and lock internally only while writing
@@ -203,6 +204,7 @@ class WriteApi:
                   "/api/token/receive": self.token_receive, "/api/token/balances": self.token_balances,
                   "/api/cert/issue": self.cert_issue, "/api/cert/revoke": self.cert_revoke,
                   "/api/cert/verify": self.cert_verify, "/api/cert/issued": self.cert_issued,
+                  "/api/cert/delete-local": self.cert_delete_local,
                   "/api/settings": self.settings, "/api/update/check": self.update_check,
                   "/api/update/install": self.update_install, "/api/password": self.password,
                   "/api/dev/enable": self.dev_enable, "/api/dev/lock": self.dev_lock,
@@ -369,24 +371,31 @@ class WriteApi:
         self.anchors.path(h)  # validates the hash before any network access
         if self.anchors.get(h) is not None:
             raise anchor.AnchorError("already anchored – refresh the proof instead")
-        data, accepted = anchor.stamp(h)
+        data, accepted = anchor.stamp(h, calendar=anchor.calendar_for(self._ots_socks()))
         self.anchors.put(h, data)
         return {**anchor.info(data), "calendars_accepted": len(accepted)}
 
     def anchor_refresh(self, b):
-        """Refresh one proof (sha256 given) or all pending ones."""
-        hashes = [_str(b, "sha256")] if b.get("sha256") else self.anchors.all()
-        result = []
-        for h in hashes:
-            data = self.anchors.get(h)
-            if data is None:
-                raise anchor.AnchorError("no proof for this file")
-            if not anchor.info(data)["complete"]:
-                data, changed = anchor.upgrade(data)
-                if changed:
-                    self.anchors.put(h, data)
-            result.append(anchor.info(data))
-        return {"anchors": result}
+        """Refresh one proof (sha256 given) now, or start "update all" in the background (one by one, with pauses)."""
+        socks = self._ots_socks()  # network on but Tor not ready: error, never a silent direct connection
+        if not b.get("sha256"):
+            n = sum(not anchor.info(self.anchors.get(h))["complete"] for h in self.anchors.all())
+            if not (self._ots_thread and self._ots_thread.is_alive()):  # one run at a time
+                self._ots_thread = threading.Thread(target=anchor.refresh_all, args=(self.anchors, socks), daemon=True)
+                self._ots_thread.start()
+            return {"started": True, "count": n}
+        h = _str(b, "sha256")
+        data = self.anchors.get(h)
+        if data is None:
+            raise anchor.AnchorError("no proof for this file")
+        if not anchor.info(data)["complete"]:
+            data, changed = anchor.upgrade(data, anchor.calendar_for(socks))
+            if changed:
+                self.anchors.put(h, data)
+        return {"anchors": [anchor.info(data)]}
+
+    def _ots_socks(self):
+        return self.network.ots_socks_port() if self.network is not None else None
 
     def anchor_verify(self, b):
         h = _str(b, "sha256")
@@ -472,8 +481,15 @@ class WriteApi:
         on = b.get("enabled")
         if not isinstance(on, bool):
             raise ValidationError("enabled muss true oder false sein.")
+        pub = b.get("publish_onion")
+        if pub is not None and not isinstance(pub, bool):
+            raise ValidationError("publish_onion muss true oder false sein.")
+        net = self._net()
+        if pub is not None:
+            self.dd.update_config(publish_onion=pub)
+            net.stop()  # Tor is restarted below with or without the onion service
         self.dd.update_config(network_enabled=on)
-        self._net().start() if on else self._net().stop()
+        net.start() if on else net.stop()
         return self.net_status(b)
 
     def net_peer(self, b):
@@ -539,12 +555,16 @@ class WriteApi:
                               _str(b, "holder"), b.get("details") or "")
         finally:
             s.close()
+        # the only time the full certificate (JSON + PDF) exists on this node: hand it over, then delete it (U5)
         self.export_dir.mkdir(parents=True, exist_ok=True)
-        stem = _safe_name(f"Zertifikat {doc['content']['title']} - {doc['content']['holder']}", doc["tx"][:16])
+        stem = _safe_name(f"Zertifikat {doc['content']['title']}", "Zertifikat") + f" {doc['tx'][:8]}"
         paths = [self.export_dir / f"{stem}.json", self.export_dir / f"{stem}.pdf"]
         paths[0].write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
         paths[1].write_bytes(certs.certificate_pdf(doc))
-        return {"tx": doc["tx"], "paths": [str(p) for p in paths], "folder": str(self.export_dir)}
+        return {"tx": doc["tx"], "doc": doc, "paths": [str(p) for p in paths], "folder": str(self.export_dir)}
+
+    def cert_delete_local(self, b):
+        return certs.delete_local(self.dd.certs, self.export_dir, _str(b, "tx"))
 
     def cert_revoke(self, b):
         wallet, s = self._wallet_and_store(b)
