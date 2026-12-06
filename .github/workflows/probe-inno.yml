@@ -1,0 +1,27 @@
+name: probe-inno
+on: push
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\is.exe"
+          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe" -OutFile $setup
+          (Get-FileHash -Algorithm SHA256 $setup).Hash
+          $dir = "$env:RUNNER_TEMP\inno"
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/CURRENTUSER","/DIR=$dir" -Wait -PassThru
+          "install exit $($p.ExitCode)"
+          Get-ChildItem $dir | Select-Object -First 30 Name
+          $vi = (Get-Item "$dir\ISCC.exe").VersionInfo
+          "File=$($vi.FileVersion) Product=$($vi.ProductVersion) Raw=$($vi.FileMajorPart).$($vi.FileMinorPart)"
+          $vc = (Get-Item "$dir\ISCmplr.dll").VersionInfo
+          "Cmplr File=$($vc.FileVersion) Product=$($vc.ProductVersion)"
+          "--- banner"
+          & "$dir\ISCC.exe" 2>&1 | Out-String
+          "--- compile"
+          Set-Content -Path "$env:RUNNER_TEMP\t.iss" -Value "[Setup]`nAppName=t`nAppVersion=1`nDefaultDirName=t`nOutputDir=$env:RUNNER_TEMP\o`n[Files]`nSource: `"$env:RUNNER_TEMP\t.iss`"; DestDir: `"{app}`""
+          & "$dir\ISCC.exe" "$env:RUNNER_TEMP\t.iss" 2>&1 | Select-Object -First 8 | Out-String
+          $global:LASTEXITCODE = 0
