@@ -341,10 +341,10 @@ On first start the app takes 1–3 minutes to connect to the Tor network and the
 - **Your own transactions** go to each peer one by one, each after a random pause of 5 to 60 seconds and over its own
   Tor connection. So it can take a while until a transaction reaches the creator.
 - **Onion address only for the creator:** participants do not publish their own address. If you want other
-  participants to connect to you directly, switch on **„Für andere Teilnehmer erreichbar"** (reachable for other
+  participants to connect to you directly, switch on **"Für andere Teilnehmer erreichbar"** (reachable for other
   participants) under Netzwerk. Switching it off keeps the address; the next time you switch it on it is the same one.
 - **Peer list:** the onion addresses of your peers are stored unencrypted in `node.json` and thus in every backup.
-- **„Abweichende Kette"** (diverging chain) for a peer means: it has a different block than you at the same height.
+- **"Abweichende Kette"** (diverging chain) for a peer means: it has a different block than you at the same height.
   Usually a backup was restored at the creator. The app does not switch by itself; clarify with the creator which
   chain is valid.
 - No port forwarding, no server, no costs. Nobody learns the other's IP address.
