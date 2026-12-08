@@ -5,6 +5,11 @@ telemetry or cloud services. It only goes online when you explicitly allow it, o
 API key requests a Bitcoin anchor (see [Security and privacy](#security-and-privacy)). Changes per version:
 [CHANGELOG.md](CHANGELOG.md) (in German).
 
+> **Learning project, not audited.** Do not use it for anything of real value. See
+> [Security and privacy](#security-and-privacy) for what it protects and what it does not.
+
+![PrivChain dashboard: check status, pending transactions and the latest blocks](docs/screenshot.png)
+
 **The app's user interface is in German.** Button and menu names below are quoted as they appear in the app, with
 an English explanation where it helps.
 
