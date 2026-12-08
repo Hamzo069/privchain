@@ -487,3 +487,8 @@ Danach wie immer **Block erzeugen**. So funktioniert es:
 | 5 Netzwerk | ✅ Tor-Onion-Services (1.8), Beitreten, Abgleich, Weiterleitung von Transaktionen. Offen: mehrere Authorities |
 | 6 Privacy | ✅ Tor-Transport (1.8). Einzelversand mit Zufallspausen, Onion nur für Ersteller, Notarisierung mit Salt, Zertifikate ohne lokale Namen (1.12). Offen: Confidential Transactions, ZK-Proofs |
 | 7 Token, Zertifikate, Smart Contracts, Plugins | ✅ Token (1.5), Zertifikate (1.7). ⏳ Smart Contracts, Plugins nicht implementiert |
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE). Mitgelieferte Drittanbieter-Dateien (jsQR, DejaVu-Schrift) behalten ihre eigenen
+Lizenzen (siehe oben).
