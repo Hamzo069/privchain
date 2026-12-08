@@ -1,7 +1,7 @@
 # Änderungen
 
 Alle Versionen von PrivChain, die neueste oben. Die Desktop-App holt Updates nur, wenn du es erlaubt hast
-(siehe [README](README.md#automatische-updates)).
+(siehe [README](README.md#automatic-updates)).
 
 ## 1.13.0 – Fehlerbehebungen, Wiederherstellung in der App, schnellerer Abgleich
 
@@ -208,7 +208,7 @@ Transaktions- und Blockformat bleiben unverändert, ebenso das P2P-Protokoll. 1.
   genau einmal angezeigt, gespeichert wird nur sein Hash. „Neu erzeugen“ macht den alten ungültig, „Löschen“ beendet die
   Schnittstelle.
 - Schreiben geht nur im Entwicklermodus mit gemerktem Wallet-Passwort. Passwörter nimmt die Schnittstelle nie an.
-  Details und API in der [README](README.md#externe-apps-z-b-civitas).
+  Details und API in der [README](README.md#external-apps-eg-civitas).
 
 **Automatische Blöcke**
 - Schalter „Blöcke automatisch erzeugen (alle 60 s)“ für den Ersteller der Kette: Warten Transaktionen, entsteht jede

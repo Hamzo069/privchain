@@ -1,494 +1,504 @@
 # PrivChain
 
-Private, local-first Blockchain als Lern- und Entwicklungsplattform. Sie läuft lokal auf deinem PC, ohne
-Kryptowährung, Telemetrie oder Cloud-Dienste. Ins Internet geht sie nur, wenn du es ausdrücklich erlaubst oder
-eine externe App mit deinem API-Schlüssel eine Bitcoin-Verankerung anfordert
-(siehe [Sicherheit und Privatsphäre](#sicherheit-und-privatsphäre)). Was sich je Version geändert hat: [CHANGELOG.md](CHANGELOG.md).
+A private, local-first blockchain for learning and development. It runs on your own PC, with no cryptocurrency,
+telemetry or cloud services. It only goes online when you explicitly allow it, or when an external app using your
+API key requests a Bitcoin anchor (see [Security and privacy](#security-and-privacy)). Changes per version:
+[CHANGELOG.md](CHANGELOG.md) (in German).
 
-**Was PrivChain kann:**
+**The app's user interface is in German.** Button and menu names below are quoted as they appear in the app, with
+an English explanation where it helps.
 
-- **Grundlagen:** Genesis-Block, Blöcke, signierte Transaktionen, Merkle Trees, Hash-Verkettung
-- **Proof-of-Authority-Konsens:** der lokale Node-Schlüssel (Authority) signiert jeden Block, kein energieintensives PoW
-- **Validierung:** prüft die ganze Blockchain und erkennt jede Manipulation (inkl. `tamper-demo`)
-- **Wallets:** verschlüsselt (Argon2id + AES-256-GCM), neue Einmal-Adresse pro Transaktion
-- **Verschlüsselte Inhalte:** Transaktionsinhalte optional mit Passphrase verschlüsselt
-- **Speicher:** SQLite mit Migrationen, Backup, geprüfter Wiederherstellung (auch in der App) und Integritätsprüfung
-- **Web-Explorer:** lokal und nur lesend (Dashboard, Block- und Transaktionsansicht)
-- **Datei-Notarisierung:** Fingerabdruck (SHA-256) einer Datei speichern und später prüfen, ob sie unverändert ist
-- **Bitcoin-Verankerung (OpenTimestamps, optional):** macht den Zeitpunkt auch gegenüber Dritten nachweisbar
-- **Eigene Bitcoin-Prüfung:** Blockheader von zwei unabhängigen Explorern, Proof-of-Work und Merkle-Wurzel werden lokal geprüft
-- **Nachweis als PDF:** einseitiger Bericht mit Fingerabdruck, Notarisierung, Bitcoin-Block und Prüfanleitung
-- **Wiederherstellungswörter (BIP-39, 24 Wörter):** Schlüssel lassen sich ohne Wallet-Datei wiederherstellen
-- **Automatisches Backup:** täglich in einen Ordner deiner Wahl (z. B. USB-Stick), die neuesten 10 bleiben
-- **Netzwerk über Tor:** andere treten deiner Blockchain bei, erhalten deine Blöcke und schicken dir Transaktionen
-- **Zertifikate:** signierte, prüfbare und widerrufbare Bescheinigungen, in der Blockchain steht nur ein Fingerabdruck
-- **Eigene Token (Lernwährung):** erstellen, empfangen, senden, Kontostände, die Blockchain verhindert Überziehen und Doppelausgaben
-- **Externe Apps:** Programme auf demselben PC stellen mit einem API-Schlüssel Zertifikate aus und notarisieren Dateien
+**What PrivChain does:**
 
-**Noch nicht implementiert** (bewusst, siehe [Roadmap](#roadmap)): mehrere Block-Ersteller (Authorities),
-Smart Contracts, Plugin-Loader, Zero-Knowledge-Proofs.
+- **Basics:** genesis block, blocks, signed transactions, Merkle trees, hash chaining
+- **Proof-of-authority consensus:** the local node key (the authority) signs every block, no energy-hungry proof of work
+- **Validation:** checks the whole blockchain and detects any tampering (including a `tamper-demo`)
+- **Wallets:** encrypted (Argon2id + AES-256-GCM), a new one-time address per transaction
+- **Encrypted content:** transaction content can optionally be encrypted with a passphrase
+- **Storage:** SQLite with migrations, backup, verified restore (also in the app) and integrity checks
+- **Web explorer:** local and read-only (dashboard, block and transaction views)
+- **File notarization:** store a file's fingerprint (SHA-256) and later check that the file is unchanged
+- **Bitcoin anchoring (OpenTimestamps, optional):** makes the point in time provable to third parties as well
+- **Own Bitcoin check:** block headers from two independent explorers, proof of work and Merkle root are checked locally
+- **Proof as PDF:** one-page report with fingerprint, notarization, Bitcoin block and verification instructions
+- **Recovery words (BIP-39, 24 words):** keys can be restored without the wallet file
+- **Automatic backup:** daily, to a folder of your choice (e.g. a USB stick); the latest 10 are kept
+- **Network over Tor:** others join your blockchain, receive your blocks and send you transactions
+- **Certificates:** signed, verifiable and revocable attestations; the blockchain stores only a fingerprint
+- **Own tokens (learning currency):** create, receive, send, balances; the blockchain prevents overdrafts and double spends
+- **External apps:** programs on the same PC issue certificates and notarize files with an API key
+
+**Not implemented yet** (on purpose, see [Roadmap](#roadmap)): multiple block producers (authorities),
+smart contracts, a plugin loader, zero-knowledge proofs.
 
 ---
 
-## Desktop-App (Windows)
+## Desktop app (Windows)
 
-Die einfachste Variante ohne Python und PowerShell:
+The easiest way, without Python or PowerShell:
 
-1. Unter **Releases** auf GitHub die Datei `PrivChain-Setup-<version>.exe` herunterladen.
-2. Doppelklicken. Windows zeigt beim ersten Mal ggf. „Der Computer wurde durch Windows geschützt“, weil die
-   App kein kostenpflichtiges Microsoft-Code-Zertifikat hat. Dann: **Weitere Informationen → Trotzdem ausführen**.
-3. Die Installation braucht keine Administratorrechte. Danach startest du die App über die Desktop-Verknüpfung „PrivChain“.
-4. Beim ersten Start legst du zwei Passwörter fest. Danach erledigst du alles im Fenster: Transaktionen,
-   Blöcke, Entschlüsseln, Backup, Einstellungen.
+1. Download `PrivChain-Setup-<version>.exe` from **Releases** on GitHub.
+2. Double-click it. On first run Windows may show "Windows protected your PC", because the app has no paid
+   Microsoft code-signing certificate. Then choose **More info → Run anyway**.
+3. Installation needs no administrator rights. Afterwards start the app from the "PrivChain" desktop shortcut.
+4. On first start you set two passwords. After that you do everything in the window: transactions, blocks,
+   decryption, backup, settings.
 
-**Prüfung der Blockchain:** Beim Start prüft die App alle Blöcke und die Datenbank einmal vollständig. Danach zeigt
-das Dashboard das gespeicherte Ergebnis und prüft nur neue Blöcke, daneben steht „Zuletzt vollständig geprüft: …“.
-**Vollständig prüfen** auf dem Dashboard prüft sofort jeden Block und die ganze Datenbank, wie `privchain validate`.
+**Blockchain check:** On start the app fully checks all blocks and the database once. After that the dashboard shows
+the stored result and only checks new blocks; next to it is "Zuletzt vollständig geprüft: …" (last full check).
+**Vollständig prüfen** (full check) on the dashboard checks every block and the whole database right away, like
+`privchain validate`.
 
-**Wo liegen die Daten?** In `%LOCALAPPDATA%\PrivChain\data`, Backups in `%LOCALAPPDATA%\PrivChain\backups`.
-Updates und Deinstallation fassen diese Ordner nicht an.
+**Where is the data?** In `%LOCALAPPDATA%\PrivChain\data`, backups in `%LOCALAPPDATA%\PrivChain\backups`.
+Updates and uninstalling leave these folders alone.
 
-**Bestehende Blockchain aus der PowerShell-Variante übernehmen:** *vor* der Einrichtung in der App (App einmal
-schließen) in PowerShell:
+**Taking over an existing blockchain from the PowerShell setup:** *before* setting up the app (close the app once),
+in PowerShell:
 ```powershell
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\PrivChain\data"
-Copy-Item "C:\Pfad\zu\privchain-data\*" "$env:LOCALAPPDATA\PrivChain\data\"
+Copy-Item "C:\path\to\privchain-data\*" "$env:LOCALAPPDATA\PrivChain\data\"
 ```
 
-### Automatische Updates
-- Beim ersten Start fragt die App, ob sie bei GitHub nach Updates suchen darf. Ohne Zustimmung gibt es **keine** automatische
-  Verbindung. Der Knopf „Jetzt nach Updates suchen“ in den Einstellungen fragt GitHub auch ohne Zustimmung, aber nur auf deinen Klick.
-- Gibt es eine neue Version, zeigt die App einen Hinweis. Installiert wird erst nach deinem Klick.
-- Jedes Update ist mit einem Ed25519-Schlüssel signiert. Die App installiert nur Dateien, deren Signatur zum
-  eingebauten öffentlichen Schlüssel passt, und nur neuere Versionen.
-- Was GitHub sieht: deine IP-Adresse und den User-Agent `privchain-updater`, an dem GitHub PrivChain erkennt. Sonst wird nichts übertragen.
-- **Mit Netzwerk erst den Ersteller aktualisieren** (ab 1.12): Siehe [Update auf 1.12](#update-auf-112-reihenfolge).
+### Automatic updates
+- On first start the app asks whether it may check GitHub for updates. Without your consent there is **no** automatic
+  connection. The "Jetzt nach Updates suchen" (check for updates now) button in the settings asks GitHub even without
+  consent, but only when you click it.
+- If there is a new version, the app shows a notice. It installs only after you click.
+- Every update is signed with an Ed25519 key. The app only installs files whose signature matches the built-in
+  public key, and only newer versions.
+- What GitHub sees: your IP address and the user agent `privchain-updater`, by which GitHub recognizes PrivChain.
+  Nothing else is sent.
+- **With a network, update the creator first** (from 1.12): see [Updating to 1.12](#updating-to-112-order).
 
-### Neue Version veröffentlichen (für Entwickler)
-Einmalig:
-1. `python tools/make_update_key.py` auf deinem PC ausführen. Den privaten Schlüssel als GitHub-Secret
-   `UPDATE_SIGNING_KEY` speichern (Repository → Settings → Secrets and variables → Actions) und zusätzlich im
-   Passwortmanager. **Geht er verloren, bekommen installierte Apps keine automatischen Updates mehr.**
-   Den öffentlichen Schlüssel als `UPDATE_PUBKEY` in `privchain/updater.py` eintragen und committen.
-   Der private Schlüssel wird nur in einem eigenen Signier-Job verwendet, der den fertigen Installer signiert.
-2. Auf dem GitHub-Konto Zwei-Faktor-Anmeldung aktivieren. Wer das Konto übernimmt, kann Updates signieren.
+### Publishing a new version (for developers)
+Once:
+1. Run `python tools/make_update_key.py` on your PC. Store the private key as the GitHub secret
+   `UPDATE_SIGNING_KEY` (Repository → Settings → Secrets and variables → Actions) and also in your password
+   manager. **If it is lost, installed apps no longer get automatic updates.** Put the public key into
+   `UPDATE_PUBKEY` in `privchain/updater.py` and commit it. The private key is only used in a separate signing job
+   that signs the finished installer.
+2. Turn on two-factor sign-in for the GitHub account. Whoever takes over the account can sign updates.
 
-Pro Release: Version in `pyproject.toml` **und** `privchain/__init__.py` erhöhen (z. B. 1.1.0 → 1.2.0) und auf
-`main` pushen. Gibt es für diese Version noch kein Release, testet GitHub Actions automatisch, baut `PrivChain.exe`,
-erstellt den Installer, signiert ihn und veröffentlicht das Release mit dem Tag `v<version>`. Pushes ohne
-Versionsänderung lösen kein Release aus. Manuell: Actions → release → „Run workflow“.
+Per release: bump the version in `pyproject.toml` **and** `privchain/__init__.py` (e.g. 1.1.0 → 1.2.0) and push to
+`main`. If there is no release for that version yet, GitHub Actions tests automatically, builds `PrivChain.exe`,
+creates the installer, signs it and publishes the release with the tag `v<version>`. Pushes without a version change
+do not trigger a release. Manually: Actions → release → "Run workflow".
 
-## Voraussetzungen
+## Requirements
 
-- Windows 11 (oder Linux/macOS)
-- Python **3.11 oder neuer** (`py --version` in PowerShell). Download: python.org, beim Setup „Add to PATH“ anhaken.
-- Abhängigkeiten (werden automatisch installiert): [`cryptography`](https://cryptography.io) ≥ 44 (OpenSSL-basiert),
-  `opentimestamps` (Bitcoin-Verankerung), `mnemonic` (Wiederherstellungswörter). Für die Desktop-App aus dem
-  Quellcode zusätzlich `pywebview`. Für das Netzwerk brauchst du `tor` (im Windows-Installer schon enthalten,
-  unter Linux das System-Paket `tor`). Details: [docs/SECURITY.md](docs/SECURITY.md#dependency-audit).
-- Mitgeliefert (Drittanbieter-Datei): `privchain/static/jsQR.js` (QR-Code-Scanner im Browser, jsQR 1.4.0 von cozmo,
-  Apache-2.0, Lizenztext in `privchain/static/jsQR.LICENSE.txt`).
-- Mitgeliefert (Drittanbieter-Dateien): `privchain/fonts/DejaVuSans.ttf` und `DejaVuSans-Bold.ttf` (Schrift für die
-  PDFs, DejaVu Fonts 2.37, Bitstream-Vera-Lizenz mit DejaVu-Änderungen, Lizenztext in
-  `privchain/fonts/LICENSE-DejaVu.txt`). Nur die benötigten Zeichen werden in jedes PDF eingebettet.
+- Windows 11 (or Linux/macOS)
+- Python **3.11 or newer** (`py --version` in PowerShell). Download from python.org; tick "Add to PATH" during setup.
+- Dependencies (installed automatically): [`cryptography`](https://cryptography.io) ≥ 44 (OpenSSL-based),
+  `opentimestamps` (Bitcoin anchoring), `mnemonic` (recovery words). For the desktop app from source also
+  `pywebview`. The network needs `tor` (already included in the Windows installer; on Linux the system package
+  `tor`). Details: [docs/SECURITY.md](docs/SECURITY.md#dependency-audit).
+- Bundled (third-party file): `privchain/static/jsQR.js` (QR code scanner in the browser, jsQR 1.4.0 by cozmo,
+  Apache-2.0, license text in `privchain/static/jsQR.LICENSE.txt`).
+- Bundled (third-party files): `privchain/fonts/DejaVuSans.ttf` and `DejaVuSans-Bold.ttf` (font for the PDFs,
+  DejaVu Fonts 2.37, Bitstream Vera license with DejaVu changes, license text in
+  `privchain/fonts/LICENSE-DejaVu.txt`). Only the characters needed are embedded in each PDF.
 
 ## Installation (Windows PowerShell)
 
 ```powershell
-cd C:\Pfad\zu\privchain
+cd C:\path\to\privchain
 py -m venv .venv
-.\.venv\Scripts\Activate.ps1      # bei Fehler: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+.\.venv\Scripts\Activate.ps1      # on error: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 pip install -e .
 ```
 
-Die virtuelle Umgebung `.venv` hält alles im Projektordner, dein System-Python bleibt unverändert.
-Deinstallation: den Ordner löschen.
+The virtual environment `.venv` keeps everything in the project folder; your system Python stays unchanged.
+To uninstall, delete the folder.
 
-## Start in 5 Befehlen
+## Start in 5 commands
 
 ```powershell
-privchain init                                   # Schlüssel + Genesis-Block (fragt 2 Passwörter)
-privchain tx add --text "Meine erste Transaktion"  # signieren, in den Mempool
-privchain block create                           # Block erzeugen (Node-Passwort)
-privchain validate                               # gesamte Blockchain prüfen
-privchain explorer                               # http://127.0.0.1:8765/ im Browser öffnen
+privchain init                                   # keys + genesis block (asks for 2 passwords)
+privchain tx add --text "My first transaction"   # sign, put into the mempool
+privchain block create                           # create a block (node password)
+privchain validate                               # check the whole blockchain
+privchain explorer                               # open http://127.0.0.1:8765/ in the browser
 ```
 
-Statt `privchain` geht immer auch `python -m privchain`.
+`python -m privchain` always works instead of `privchain`.
 
-## Nutzung
+## Usage
 
-| Befehl | Zweck |
+| Command | Purpose |
 |---|---|
-| `privchain init` | Datenverzeichnis anlegen: Node-Schlüssel, Wallet, Genesis-Block |
-| `privchain status` | Höhe, Anzahl Transaktionen, Genesis, letzter Block, DB-Info, Netzwerk (an/aus, Anzahl Peers, Onion-Adresse veröffentlicht oder nicht) |
-| `privchain tx add --text "…"` / `--file datei.txt` | Datentransaktion erstellen (neue Einmal-Adresse) |
-| `privchain tx add --text "…" --encrypt` | Inhalt mit Passphrase verschlüsseln |
-| `privchain tx add --text "…" --from-address pc1…` | bewusst eine bestehende Adresse wiederverwenden |
-| `privchain tx show <id> [--decrypt]` | Transaktion anzeigen, ggf. entschlüsseln |
-| `privchain notarize <datei> [--again]` | Fingerabdruck einer Datei mit zufälligem Salt als Transaktion speichern (kein Name, keine Größe). Gibt den Salt aus. Ist die Datei schon notarisiert, verweigert der Befehl, außer mit `--again`. |
-| `privchain anchor <datei>` | Fingerabdruck über OpenTimestamps in Bitcoin verankern (**Netzwerk**, direkt, nur auf Befehl). Verweigert, solange das Netzwerk eingeschaltet ist. |
-| `privchain anchor-update` | fertige Bitcoin-Nachweise abholen (**Netzwerk**, direkt, einzeln mit Pausen). Verweigert, solange das Netzwerk eingeschaltet ist: dann in der App aktualisieren (über Tor). Nachweise liegen in `privchain-data/ots/`. |
-| `privchain verify <datei> [--salt <hex>]` | prüfen, ob/wann die Datei notarisiert wurde und unverändert ist (Exit 0 = ja, 3 = nein). `--salt` aus dem Nachweis braucht es nur für Notarisierungen von einem anderen Node. |
-| `privchain block create` | ausstehende Transaktionen in einen neuen Block aufnehmen |
-| `privchain block show <höhe\|hash>` | Block als JSON |
-| `privchain validate` | Blockchain + Datenbank vollständig prüfen (Exit-Code 0 = gültig, 2 = ungültig) |
-| `privchain tamper-demo` | manipuliert eine **Kopie** der Blockchain und zeigt die Erkennung |
-| `privchain backup [ziel]` | Blockchain, verschlüsselte Wallets, node.json, Nachweise, Zertifikate und Onion-Schlüssel sichern ([was genau](#backup-und-wiederherstellung)). Ohne Ziel: `<datenordner>/backups/privchain-backup-JJJJMMTT-HHMMSS`. Danach auf einen USB-Stick o. Ä. kopieren. |
-| `privchain restore <ordner> [--yes] [--onion\|--no-onion] [--other-chain]` | Backup prüfen, anzeigen, nach Rückfrage wiederherstellen ([Ablauf](#backup-und-wiederherstellung)). `--yes` ohne Rückfrage, `--onion`/`--no-onion` Onion-Adresse übernehmen oder nicht, `--other-chain` erlaubt ein Backup einer anderen Blockchain ohne zweite Rückfrage. |
-| `privchain cert issue --issuer … --title … --holder … [--details …] [--out ordner]` | Zertifikat ausstellen. Schreibt `.json` und `.pdf` für den Empfänger (Standard: aktueller Ordner). Danach `privchain block create`. |
-| `privchain cert revoke <tx>` | eigenes Zertifikat widerrufen. Danach `privchain block create`. |
-| `privchain cert verify <datei>.json` | Zertifikat prüfen (Exit 0 gültig, 3 unbekannt, 4 widerrufen) |
-| `privchain wallet list` / `new-address` / `change-password [--node]` | Wallet-Verwaltung |
-| `privchain wallet words show` | Wiederherstellungswörter anzeigen (Wallet-Passwort, beim Ersteller zusätzlich das Node-Passwort) |
-| `privchain explorer [--port 8765]` | Web-Explorer, nur auf 127.0.0.1, nur lesend |
-| `privchain-app` | Desktop-App aus dem Quellcode starten (`pip install -e ".[app]"`) |
+| `privchain init` | Create the data directory: node key, wallet, genesis block |
+| `privchain status` | Height, number of transactions, genesis, last block, DB info, network (on/off, number of peers, onion address published or not) |
+| `privchain tx add --text "…"` / `--file file.txt` | Create a data transaction (new one-time address) |
+| `privchain tx add --text "…" --encrypt` | Encrypt the content with a passphrase |
+| `privchain tx add --text "…" --from-address pc1…` | Deliberately reuse an existing address |
+| `privchain tx show <id> [--decrypt]` | Show a transaction, decrypt if needed |
+| `privchain notarize <file> [--again]` | Store a file's fingerprint with a random salt as a transaction (no name, no size). Prints the salt. Refuses if the file is already notarized, unless `--again` is given. |
+| `privchain anchor <file>` | Anchor the fingerprint in Bitcoin via OpenTimestamps (**network**, direct, only on command). Refused while the network is switched on. |
+| `privchain anchor-update` | Fetch finished Bitcoin proofs (**network**, direct, one by one with pauses). Refused while the network is switched on: then update in the app (over Tor). Proofs are stored in `privchain-data/ots/`. |
+| `privchain verify <file> [--salt <hex>]` | Check whether/when the file was notarized and is unchanged (exit 0 = yes, 3 = no). `--salt` from the proof is only needed for notarizations from another node. |
+| `privchain block create` | Put pending transactions into a new block |
+| `privchain block show <height\|hash>` | Block as JSON |
+| `privchain validate` | Fully check blockchain + database (exit code 0 = valid, 2 = invalid) |
+| `privchain tamper-demo` | Tampers with a **copy** of the blockchain and shows the detection |
+| `privchain backup [target]` | Back up blockchain, encrypted wallets, node.json, proofs, certificates and onion keys ([exactly what](#backup-and-restore)). Without a target: `<data-dir>/backups/privchain-backup-YYYYMMDD-HHMMSS`. Then copy it to a USB stick or similar. |
+| `privchain restore <folder> [--yes] [--onion\|--no-onion] [--other-chain]` | Check a backup, show it, restore after confirmation ([procedure](#backup-and-restore)). `--yes` without asking, `--onion`/`--no-onion` take over the onion address or not, `--other-chain` allows a backup of another blockchain without the second confirmation. |
+| `privchain cert issue --issuer … --title … --holder … [--details …] [--out folder]` | Issue a certificate. Writes `.json` and `.pdf` for the holder (default: current folder). Then `privchain block create`. |
+| `privchain cert revoke <tx>` | Revoke your own certificate. Then `privchain block create`. |
+| `privchain cert verify <file>.json` | Verify a certificate (exit 0 valid, 3 unknown, 4 revoked) |
+| `privchain wallet list` / `new-address` / `change-password [--node]` | Wallet management |
+| `privchain wallet words show` | Show the recovery words (wallet password; for the creator also the node password) |
+| `privchain explorer [--port 8765]` | Web explorer, only on 127.0.0.1, read-only |
+| `privchain-app` | Start the desktop app from source (`pip install -e ".[app]"`) |
 
-### Exit-Codes
+### Exit codes
 
-| Code | Bedeutung |
+| Code | Meaning |
 |---|---|
 | 0 | OK |
-| 1 | Fehler: Eingabe, Datei, Netzwerk, Datenbank, falsches Passwort, abgelehnte Rückfrage. Die Meldung steht nach `Fehler:` auf stderr. |
-| 2 | Aufruf falsch (Befehl oder Optionen) – und bei `validate`/`verify`: Blockchain **ungültig** (bleibt aus Kompatibilität mit bestehenden Skripten so) |
-| 3 | nicht gefunden: `verify` Datei nicht notarisiert, `cert verify` Zertifikat unbekannt |
-| 4 | `cert verify`: Zertifikat widerrufen |
-| 70 | interner Fehler. Mit `PRIVCHAIN_DEBUG=1` erscheint die vollständige Meldung. |
-| 130 | abgebrochen (Strg+C) |
+| 1 | Error: input, file, network, database, wrong password, declined confirmation. The message follows `Fehler:` on stderr. |
+| 2 | Wrong usage (command or options), and for `validate`/`verify`: blockchain **invalid** (kept this way for compatibility with existing scripts) |
+| 3 | Not found: `verify` file not notarized, `cert verify` certificate unknown |
+| 4 | `cert verify`: certificate revoked |
+| 70 | Internal error. With `PRIVCHAIN_DEBUG=1` the full message is shown. |
+| 130 | Interrupted (Ctrl+C) |
 
-Die Tabelle zeigt auch `privchain --help`.
+`privchain --help` shows this table too.
 
-## Konfiguration
+## Configuration
 
-| Einstellung | Standard | Beschreibung |
+| Setting | Default | Description |
 |---|---|---|
-| `--data-dir` / `PRIVCHAIN_DATA` | `.\privchain-data` | Datenverzeichnis |
-| `PRIVCHAIN_NODE_PASSWORD` | – | Node-Passwort für Skripte (sonst interaktive Abfrage) |
-| `PRIVCHAIN_WALLET_PASSWORD` | – | Wallet-Passwort für Skripte |
+| `--data-dir` / `PRIVCHAIN_DATA` | `.\privchain-data` | Data directory |
+| `PRIVCHAIN_NODE_PASSWORD` | – | Node password for scripts (otherwise asked interactively) |
+| `PRIVCHAIN_WALLET_PASSWORD` | – | Wallet password for scripts |
 
-Die Passwort-Variablen sind nur für Skripte gedacht: Andere Prozesse desselben Benutzers können sie lesen.
-Im Alltag gibst du die Passwörter interaktiv ein.
+The password variables are meant for scripts only: other processes of the same user can read them.
+In everyday use, enter the passwords interactively.
 
-Inhalt des Datenverzeichnisses:
+Contents of the data directory:
 
-| Datei | Inhalt | Schutz |
+| File | Content | Protection |
 |---|---|---|
-| `chain.db` | Blockchain (SQLite) | Integrität durch Hashes und Signaturen |
-| `node.wallet` | Node-Schlüssel (signiert Blöcke) | Argon2id + AES-256-GCM |
-| `user.wallet` | deine Transaktionsschlüssel | Argon2id + AES-256-GCM, **auch Adressen verschlüsselt** |
-| `node.json` | gepinnter Genesis-Hash, Einstellungen, Peers (Onion-Adressen **im Klartext**) | erkennt eine komplett ausgetauschte Blockchain. Wer die Datei sieht, sieht, mit welchen Nodes du sprichst. |
-| `ots/` | Bitcoin-Nachweise | nicht geheim, aber nötig zum Prüfen |
-| `notary/` | Salts deiner Notarisierungen | nötig, damit die App Notarisierungen allein über die Datei findet |
-| `certs/` | ab 1.12 nur Titel, Datum und Transaktion deiner Zertifikate (ältere Einträge: vollständige Kopie mit Namen) | nötig zum Widerrufen |
-| `tor/` | Schlüssel deiner `.onion`-Adresse | Dateirechte des Benutzerkontos |
+| `chain.db` | Blockchain (SQLite) | Integrity through hashes and signatures |
+| `node.wallet` | Node key (signs blocks) | Argon2id + AES-256-GCM |
+| `user.wallet` | Your transaction keys | Argon2id + AES-256-GCM, **addresses encrypted too** |
+| `node.json` | Pinned genesis hash, settings, peers (onion addresses **in plain text**) | Detects a completely replaced blockchain. Whoever sees the file sees which nodes you talk to. |
+| `ots/` | Bitcoin proofs | Not secret, but needed for verification |
+| `notary/` | Salts of your notarizations | Needed so the app can find notarizations from the file alone |
+| `certs/` | From 1.12 only title, date and transaction of your certificates (older entries: full copy with names) | Needed for revoking |
+| `tor/` | Keys of your `.onion` address | File permissions of the user account |
 
-## Architektur (Kurzfassung)
+## Architecture (short)
 
 ```
-cli.py ──► chain.py (Blockchain-Engine) ──► storage.py (SQLite, austauschbar)
-  │           │  ├─► block.py   (Header, Merkle Tree, Block-Hash)
-  │           │  ├─► tx.py      (Transaktionen, Typ-Registry)
-  │           │  ├─► ledger.py  (Kontostände und Zertifikate, aus allen Blöcken neu berechnet)
-  │           │  └─► consensus.py (Consensus-Interface, PoA)
-  │           └────► crypto.py  (einziges Modul mit Kryptografie)
-  ├─► wallet.py (verschlüsselter Key-Store)
-  └─► explorer.py + static/ (nur lesend, nur localhost)
+cli.py ──► chain.py (blockchain engine) ──► storage.py (SQLite, replaceable)
+  │           │  ├─► block.py   (header, Merkle tree, block hash)
+  │           │  ├─► tx.py      (transactions, type registry)
+  │           │  ├─► ledger.py  (balances and certificates, recomputed from all blocks)
+  │           │  └─► consensus.py (consensus interface, PoA)
+  │           └────► crypto.py  (the only module with cryptography)
+  ├─► wallet.py (encrypted key store)
+  └─► explorer.py + static/ (read-only, localhost only)
 ```
 
-Weitere Module:
-- `tokens.py`, `certs.py`: Token senden und empfangen, Zertifikate ausstellen, prüfen und widerrufen
-- `anchor.py`: optionale Bitcoin-Verankerung über OpenTimestamps
-- `report.py`: einseitiger PDF-Nachweis, ohne zusätzliche Abhängigkeiten
-- `app.py`: Desktop-App, lokaler Server plus eigenes Fenster (pywebview)
-- `extapi.py`: Schnittstelle für externe Apps, nur auf 127.0.0.1, geschützt durch API-Schlüssel
-- `updater.py`: signierte Opt-in-Updates über GitHub Releases
-- `network.py`, `p2p.py`, `tor.py`: Netzwerk über Tor
+Other modules:
+- `tokens.py`, `certs.py`: send and receive tokens; issue, verify and revoke certificates
+- `anchor.py`: optional Bitcoin anchoring via OpenTimestamps
+- `report.py`: one-page PDF proof, without extra dependencies
+- `app.py`: desktop app, local server plus its own window (pywebview)
+- `extapi.py`: interface for external apps, only on 127.0.0.1, protected by an API key
+- `updater.py`: signed opt-in updates via GitHub Releases
+- `network.py`, `p2p.py`, `tor.py`: network over Tor
+- `backup.py`: check and restore backups
+- `filelock.py`: lock on `node.json` shared by the app and the CLI
+- `ttf.py`: TrueType reader for the embedded PDF font
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Erweitern:
-- **Neuer Transaktionstyp:** in `tx.py` eine Funktion mit `@register_type("name")` anlegen, die den Payload validiert.
-- **Neuer Konsens:** Klasse mit `describe/sign/verify` von `Consensus` ableiten und in `ENGINES` eintragen.
-- **Schemaänderung:** neuen SQL-String an `MIGRATIONS` anhängen (bestehende nie ändern).
+Extending:
+- **New transaction type:** add a function with `@register_type("name")` in `tx.py` that validates the payload.
+- **New consensus:** derive a class with `describe/sign/verify` from `Consensus` and add it to `ENGINES`.
+- **Schema change:** append a new SQL string to `MIGRATIONS` (never change existing ones).
 
-## Sicherheit und Privatsphäre
+## Security and privacy
 
-- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): Angreifer, Schutzziele, **Grenzen der Anonymität**
-- [docs/SECURITY.md](docs/SECURITY.md): Sicherheitsarchitektur, Checkliste, Dependency-Audit, Testkonzept
-- [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md): gepinnte Build-Abhängigkeiten (Tor, Inno Setup, Python-Pakete), Pins anheben, Code-Signing
+- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): attackers, protection goals, **limits of anonymity**
+- [docs/SECURITY.md](docs/SECURITY.md): security architecture, checklist, dependency audit, test concept
+- [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md): pinned build dependencies (Tor, Inno Setup, Python packages), bumping pins, code signing
 
-Kurz: Keine Telemetrie, keine Logs von Anfragen, **keine Verbindung ohne deine ausdrückliche Zustimmung**.
-Ins Internet geht PrivChain nur in diesen Fällen:
+In short: no telemetry, no request logs, **no connection without your explicit consent**.
+PrivChain only goes online in these cases:
 
-| Wofür | Wohin | Wann |
+| What for | Where to | When |
 |---|---|---|
-| Updates | GitHub (api.github.com, github.com), User-Agent `privchain-updater` | automatisch nur, wenn du beim ersten Start zugestimmt hast; sonst nur auf Klick „Jetzt nach Updates suchen“ |
-| Bitcoin-Verankerung | drei OpenTimestamps-Kalender | auf Klick „Mit Bitcoin verankern“ / „Nachweis aktualisieren“ / „Alle aktualisieren“, oder wenn eine externe App mit deinem API-Schlüssel `POST /ext/v1/notarize` mit `"bitcoin": true` sendet. Bei eingeschaltetem Netzwerk über Tor (ist Tor nicht bereit: Fehlermeldung, keine direkte Verbindung), sonst direkt: Dann sehen die Kalender deine IP-Adresse. |
-| Bitcoin-Prüfung | blockstream.info und mempool.space | nur auf Klick „Mit Bitcoin prüfen“ |
-| Netzwerk | Tor-Netzwerk (Peers nur als `.onion`) | nur wenn du **Netzwerk aktivieren** einschaltest |
+| Updates | GitHub (api.github.com, github.com), user agent `privchain-updater` | Automatically only if you agreed on first start; otherwise only on clicking "Jetzt nach Updates suchen" |
+| Bitcoin anchoring | Three OpenTimestamps calendars | On clicking "Mit Bitcoin verankern" (anchor with Bitcoin) / "Nachweis aktualisieren" (update proof) / "Alle aktualisieren" (update all), or when an external app sends `POST /ext/v1/notarize` with `"bitcoin": true` using your API key. With the network switched on, over Tor (if Tor is not ready: error message, no direct connection); otherwise directly, and then the calendars see your IP address. |
+| Bitcoin check | blockstream.info and mempool.space | Only on clicking "Mit Bitcoin prüfen" (check with Bitcoin) |
+| Network | Tor network (peers only as `.onion`) | Only when you switch on **Netzwerk aktivieren** (enable network) |
 
-Private Schlüssel liegen nie unverschlüsselt auf der Platte und erscheinen nie in Logs. Jede Transaktion nutzt standardmäßig einen
-neuen Schlüssel. **Die Blockchain ist pseudonym, nicht anonym:** Klartext-Inhalte sind für jeden lesbar,
-der die Datenbank hat.
+Private keys are never stored unencrypted on disk and never appear in logs. By default every transaction uses a
+new key. **The blockchain is pseudonymous, not anonymous:** plain-text content can be read by anyone who has the
+database.
 
-## Entwicklung und Tests
+## Development and tests
 
 ```powershell
 python -m unittest discover -s tests -t . -v
 ```
 
-136 Tests, davon 3 Netzwerktests gegen echte OpenTimestamps-Server, Bitcoin-Explorer und das Tor-Netzwerk, die nur in
-GitHub Actions laufen. Sie decken ab: Kryptografie, Wallet (falsches Passwort, Manipulation, Passwortwechsel),
-Serialisierung, Merkle Tree (inkl. CVE-2012-2459), Transaktionsvalidierung, Blockchain,
-sechs Arten von Manipulation, neu signierte Fälschung, ausgetauschte Blockchain, Backup/Restore,
-Migrationen, die CLI und die Explorer-API inkl. Sicherheitsheadern, Host-Prüfung und Nur-Lese-Modus,
-die Schreib-API der App (Sitzungs-Token, CSRF, falsche Passwörter), die API für externe Apps (`tests/test_extapi.py`)
-und den Updater (Signatur, Downgrade, manipulierte Datei).
+About 290 tests, 3 of them network tests against real OpenTimestamps servers, Bitcoin explorers and the Tor
+network, which only run in GitHub Actions. They cover: cryptography, wallet (wrong password, tampering, password
+change), serialization, Merkle tree (incl. CVE-2012-2459), transaction validation, blockchain, six kinds of
+tampering, re-signed forgery, replaced blockchain, backup/restore, migrations, the CLI and the explorer API incl.
+security headers, host check and read-only mode, the app's write API (session token, CSRF, wrong passwords), the
+API for external apps (`tests/test_extapi.py`) and the updater (signature, downgrade, tampered file). A Playwright
+end-to-end test of the app runs with `PRIVCHAIN_E2E=1` (`tests/test_e2e_113.py`).
 
-Notarisierung: in der App unter **Dateien** eine Datei wählen oder hineinziehen. Der Fingerabdruck wird im
-App-Fenster berechnet, die Datei verlässt den PC nicht. Die Notarisierung in der eigenen Blockchain beweist dir selbst,
-dass die Datei unverändert ist. Gegenüber Dritten nicht, denn wer allein eine Blockchain betreibt, könnte eine neue
-Blockchain mit zurückdatierten Zeiten bauen.
+Notarization: in the app under **Dateien** (files), choose a file or drag it in. The fingerprint is computed in the
+app window; the file never leaves the PC. A notarization in your own blockchain proves to you that the file is
+unchanged. It does not prove it to third parties, because whoever runs a blockchain alone could build a new
+blockchain with back-dated times.
 
-**Bitcoin-Verankerung:** Nach Klick auf „Mit Bitcoin verankern“ wird ein mit Zufallszahl verschleierter Wert an drei
-öffentliche OpenTimestamps-Kalender geschickt (nicht die Datei, nicht ihr Fingerabdruck). Nach meist 1–12 Stunden
-liefert „Nachweis aktualisieren“ die Bitcoin-Bestätigung. „Nachweis-Datei speichern“ legt eine `.ots`-Datei unter
-`Dokumente\PrivChain Nachweise` ab. Mit ihr und dem Original kann **jeder** den Zeitpunkt unabhängig prüfen,
-z. B. auf opentimestamps.org. Zusätzlich kann PrivChain den Bitcoin-Block selbst prüfen (siehe nächster Absatz).
+**Bitcoin anchoring:** After clicking "Mit Bitcoin verankern", a value hidden with a random number is sent to three
+public OpenTimestamps calendars (not the file, not its fingerprint). After usually 1–12 hours, "Nachweis
+aktualisieren" fetches the Bitcoin confirmation. "Nachweis-Datei speichern" (save proof file) stores an `.ots` file
+in `Documents\PrivChain Nachweise`. With it and the original, **anyone** can verify the point in time independently,
+e.g. on opentimestamps.org. PrivChain can also check the Bitcoin block itself (see next paragraph).
 
-**Mit Bitcoin prüfen** (nur auf Klick): PrivChain holt den Blockheader bei blockstream.info **und**
-mempool.space, verlangt identische Antworten, prüft Blockhash, Proof-of-Work (Mindestschwierigkeit) und dass die
-Merkle-Wurzel zum Nachweis passt. Die Explorer sehen deine IP-Adresse und die Blocknummer.
+**Mit Bitcoin prüfen** (check with Bitcoin, only on click): PrivChain fetches the block header from blockstream.info
+**and** mempool.space, requires identical answers, and checks the block hash, the proof of work (minimum difficulty)
+and that the Merkle root matches the proof. The explorers see your IP address and the block number.
 
-**Nachweis speichern (PDF)** legt `<Dateiname> - Nachweis.pdf` und, falls verankert, `<Dateiname>.ots` unter
-`Dokumente\PrivChain Nachweise` ab. Der Dateiname steht nur in diesen lokalen Dateien, nirgends sonst.
+**Nachweis speichern (PDF)** (save proof) stores `<file name> - Nachweis.pdf` and, if anchored, `<file name>.ots` in
+`Documents\PrivChain Nachweise`. The file name appears only in these local files, nowhere else.
 
-## Automatisches Backup
+## Automatic backup
 
-**Einstellungen → Automatisches Backup → Zielordner**, z. B. `E:\PrivChain-Backups` (der Ordner muss existieren).
-Solange die App läuft, prüft sie stündlich, ob das letzte Backup älter als 24 Stunden ist, und sichert dann Blockchain,
-verschlüsselte Wallets, Nachweise und `node.json` in einen neuen Ordner `privchain-backup-JJJJMMTT-HHMMSS`.
-Die neuesten 10 bleiben, ältere löscht die App. Gelöscht werden nur Ordner mit genau diesem Namensmuster.
-Ist der Ordner nicht erreichbar (z. B. USB-Stick nicht eingesteckt), zeigt die App den Hinweis und versucht es
-stündlich erneut. Ein Backup entsteht zuerst als `….partial` und bekommt seinen endgültigen Namen erst,
-wenn alles kopiert ist. Ein halbes Backup (z. B. Stick zu früh abgezogen) wird entfernt und nie für vollständig gehalten.
+**Einstellungen → Automatisches Backup → Zielordner** (settings → automatic backup → target folder), e.g.
+`E:\PrivChain-Backups` (the folder must exist). While the app is running, it checks hourly whether the last backup is
+older than 24 hours, and then backs up blockchain, encrypted wallets, proofs and `node.json` into a new folder
+`privchain-backup-YYYYMMDD-HHMMSS`. The latest 10 are kept; the app deletes older ones. Only folders with exactly
+this name pattern are deleted. If the folder cannot be reached (e.g. USB stick not plugged in), the app shows a notice
+and retries hourly. A backup is first written as `….partial` and only gets its final name once everything is copied.
+A half-finished backup (e.g. stick pulled too early) is removed and never taken for complete.
 
-## Backup und Wiederherstellung
+## Backup and restore
 
-Was ein Backup (automatisch, „Backup“-Knopf oder `privchain backup`) enthält:
+What a backup (automatic, "Backup" button or `privchain backup`) contains:
 
-| Datei/Ordner | Im Backup? | Bedeutung |
+| File/folder | In the backup? | Meaning |
 |---|---|---|
-| `chain.db` | ✅ | die Blockchain |
-| `node.wallet`, `user.wallet` | ✅ (verschlüsselt) | deine Schlüssel. Ohne Passwort nutzlos, mit Passwort vollwertig. |
-| `node.json` | ✅ | Genesis-Hash, Einstellungen, Peers (Onion-Adressen im Klartext) |
-| `ots/` | ✅ | Bitcoin-Nachweise |
-| `notary/` | ✅ | Salts deiner Notarisierungen |
-| `certs/` | ✅ | Titel, Datum und Transaktion deiner Zertifikate (zum Widerrufen nötig). **Backups von vor 1.12** enthalten hier vollständige Zertifikate mit Namen, Details und Salt. Lösch alte Backups, die du nicht mehr brauchst. |
-| `tor/hs` | ✅ (ab 1.13) | Schlüssel deiner `.onion`-Adresse, **unverschlüsselt**. Wer das Backup hat, kann unter dieser Adresse auftreten. Backups von vor 1.13 enthalten ihn nicht: Auf einem neuen PC bekäme der Ersteller damit eine neue `.onion`-Adresse. |
+| `chain.db` | ✅ | The blockchain |
+| `node.wallet`, `user.wallet` | ✅ (encrypted) | Your keys. Useless without the password, fully usable with it. |
+| `node.json` | ✅ | Genesis hash, settings, peers (onion addresses in plain text) |
+| `ots/` | ✅ | Bitcoin proofs |
+| `notary/` | ✅ | Salts of your notarizations |
+| `certs/` | ✅ | Title, date and transaction of your certificates (needed for revoking). **Backups from before 1.12** contain full certificates here, with names, details and salt. Delete old backups you no longer need. |
+| `tor/hs` | ✅ (from 1.13) | Keys of your `.onion` address, **unencrypted**. Whoever has the backup can appear under this address. Backups from before 1.13 do not contain it: on a new PC the creator would get a new `.onion` address. |
 
-`privchain backup` ohne Ziel schreibt nach `<datenordner>/backups/`. Ein Backup im Datenordner hilft nicht, wenn der PC
-ausfällt: Kopier es auf einen USB-Stick oder ein anderes Laufwerk.
+`privchain backup` without a target writes to `<data-dir>/backups/`. A backup in the data folder does not help if the
+PC fails: copy it to a USB stick or another drive.
 
-**Wiederherstellen in der App:** **Einstellungen → Aus Backup wiederherstellen**.
-1. Den vollständigen Pfad des Backup-Ordners eintragen, z. B. `E:\PrivChain-Backups\privchain-backup-20261201-120000`,
-   und **Backup prüfen** wählen. Die App prüft Datenbank und Blockchain und zeigt Blöcke, Genesis-Hash, Inhalt, ob es
-   ein Ersteller-Backup ist und ob es zu deiner jetzigen Blockchain gehört. Geändert wird dabei nichts.
-2. **Wiederherstellen …** und bestätigen. Gehört das Backup zu einer **anderen Blockchain**, fragt die App ein zweites Mal.
-3. Die bisherigen Dateien werden nicht gelöscht, sondern umbenannt: `<name>.before-restore-<JJJJMMTT-HHMMSS>`
-   (z. B. `chain.db.before-restore-20261206-101500`). Das geht auch mehrmals hintereinander. Geht beim Ersetzen etwas
-   schief, kommt der alte Stand zurück.
-4. Danach ist das **Netzwerk aus**. Schalte es unter **Netzwerk** wieder ein, wenn du so weit bist. Es gelten die
-   Passwörter, die zum Zeitpunkt des Backups galten.
+**Restoring in the app:** **Einstellungen → Aus Backup wiederherstellen** (settings → restore from backup).
+1. Enter the full path of the backup folder, e.g. `E:\PrivChain-Backups\privchain-backup-20261201-120000`, and choose
+   **Backup prüfen** (check backup). The app checks the database and the blockchain and shows blocks, genesis hash,
+   contents, whether it is a creator backup and whether it belongs to your current blockchain. Nothing is changed.
+2. Choose **Wiederherstellen …** (restore) and confirm. If the backup belongs to **another blockchain**, the app asks
+   a second time.
+3. The previous files are not deleted but renamed: `<name>.before-restore-<YYYYMMDD-HHMMSS>`
+   (e.g. `chain.db.before-restore-20261206-101500`). This also works several times in a row. If something goes wrong
+   while replacing, the old state comes back.
+4. Afterwards the **network is off**. Switch it on again under **Netzwerk** when you are ready. The passwords that
+   were valid at the time of the backup apply.
 
-**Onion-Adresse:** Die App übernimmt `tor/hs` nur aus einem Backup des Erstellers (mit `node.wallet`), dort ist es
-vorausgewählt und abwählbar. Aus einem Teilnehmer-Backup nie. Läuft der alte PC noch, schalte dort das Netzwerk aus:
-Zwei Nodes mit derselben Onion-Adresse stören sich.
+**Onion address:** The app only takes over `tor/hs` from a creator backup (with `node.wallet`); there it is
+preselected and can be deselected. Never from a participant backup. If the old PC is still running, switch the
+network off there: two nodes with the same onion address interfere with each other.
 
-**Kommandozeile:** `privchain --data-dir "$env:LOCALAPPDATA\PrivChain\data" restore <backup-ordner>` bei geschlossener
-App. Der Ablauf ist derselbe: prüfen, anzeigen, Rückfrage (`--yes` überspringt sie), zweite Rückfrage bei einer anderen
-Blockchain (mit `--yes` oder ohne Terminal nur mit `--other-chain`). `--no-onion` übernimmt die Onion-Adresse nicht, `--onion` verlangt
-sie (geht nur mit einem Ersteller-Backup).
+**Command line:** `privchain --data-dir "$env:LOCALAPPDATA\PrivChain\data" restore <backup-folder>` with the app
+closed. The procedure is the same: check, show, confirm (`--yes` skips it), second confirmation for another
+blockchain (with `--yes` or without a terminal only with `--other-chain`). `--no-onion` does not take over the onion
+address, `--onion` requires it (only works with a creator backup).
 
-## Netzwerk
+## Network
 
-Standardmäßig aus. Einschalten unter **Netzwerk → Netzwerk aktivieren (über Tor)**. Beim ersten Start verbindet sich
-die App 1–3 Minuten mit dem Tor-Netzwerk und zeigt dann **deine Adresse** (`….onion`).
+Off by default. Switch it on under **Netzwerk → Netzwerk aktivieren (über Tor)** (network → enable network over Tor).
+On first start the app takes 1–3 minutes to connect to the Tor network and then shows **your address** (`….onion`).
 
-- **Du bist Ersteller** (du hast die Blockchain angelegt): Gib deine `.onion`-Adresse an Leute, die beitreten sollen. Nur
-  dein Node erzeugt Blöcke. Transaktionen der Teilnehmer kommen bei dir an und landen im nächsten Block, den du erzeugst.
-- **Beitreten:** Bei der Einrichtung „einer bestehenden Blockchain beitreten“ → `.onion`-Adresse und Wallet-Passwort.
-  Danach erscheint der **Genesis-Hash**: Vergleiche ihn mit dem Ersteller, z. B. am Telefon. Stimmt er, wähl
-  „Genesis-Hash stimmt, bestätigen“. Bis dahin sind Transaktionen, Blöcke und alle anderen Schreibaktionen gesperrt, auch
-  nach einem Neustart der App. Stimmt er nicht → „Stimmt nicht, abbrechen“. Das löscht nichts: Die übernommene
-  Blockchain, das Wallet und `node.json` werden in `….rejected-<Datum>` umbenannt, das Netzwerk wird ausgeschaltet.
-  Schlägt der Beitritt fehl, ist das Netzwerk danach wieder aus, wenn es vorher aus war.
-- **Als Teilnehmer** hast du nur **ein** Passwort (das Wallet-Passwort, kein Node-Passwort) und bekommst beim Beitreten
-  **eigene 24 Wiederherstellungswörter**. Aufschreiben! Du erzeugst keine Blöcke: Deine Transaktionen werden an den
-  Ersteller geschickt und erst bestätigt, wenn **sein** PC mit PrivChain und eingeschaltetem Netzwerk läuft und er einen
-  Block erzeugt.
-- Die App holt jede Minute neue Blöcke von allen eingetragenen Peers, „Jetzt abgleichen“ sofort.
-- **Eigene Transaktionen** gehen einzeln an jeden Peer, jeweils nach einer zufälligen Pause von 5 bis 60 Sekunden und
-  über eine eigene Tor-Verbindung. Bis eine Transaktion beim Ersteller ist, kann es also etwas dauern.
-- **Onion-Adresse nur für den Ersteller:** Teilnehmer veröffentlichen keine eigene Adresse. Wer möchte, dass sich andere
-  Teilnehmer direkt mit ihm verbinden, schaltet unter Netzwerk **„Für andere Teilnehmer erreichbar“** ein. Ausschalten
-  behält die Adresse, beim nächsten Einschalten ist es wieder dieselbe.
-- **Peer-Liste:** Die Onion-Adressen deiner Peers stehen unverschlüsselt in `node.json` und damit in jedem Backup.
-- **„Abweichende Kette“** bei einem Peer heißt: Er hat bei derselben Höhe einen anderen Block als du. Meist wurde beim
-  Ersteller ein Backup zurückgespielt. Die App wechselt nicht selbst, klär mit dem Ersteller, welche Kette gilt.
-- Keine Portfreigabe, kein Server, keine Kosten. Niemand erfährt die IP-Adresse des anderen.
-- Schutz gegen Missbrauch: Blöcke höchstens 4 MiB, höchstens 32 gleichzeitige Verbindungen und 60 fremde
-  Transaktionen pro Minute (10 je Tor-Verbindung). Ausstehende Transaktionen, die älter als 24 Stunden sind, verfallen
-  und müssen neu gesendet werden.
+- **You are the creator** (you created the blockchain): give your `.onion` address to people who should join. Only
+  your node produces blocks. Participants' transactions reach you and go into the next block you produce.
+- **Joining:** During setup choose "einer bestehenden Blockchain beitreten" (join an existing blockchain) → `.onion`
+  address and wallet password. Then the **genesis hash** appears: compare it with the creator, e.g. on the phone.
+  If it matches, choose "Genesis-Hash stimmt, bestätigen" (genesis hash matches, confirm). Until then transactions,
+  blocks and all other write actions are locked, even after restarting the app. If it does not match → "Stimmt nicht,
+  abbrechen" (does not match, cancel). This deletes nothing: the copied blockchain, the wallet and `node.json` are
+  renamed to `….rejected-<date>` and the network is switched off. If joining fails, the network is off again
+  afterwards if it was off before.
+- **As a participant** you have only **one** password (the wallet password, no node password) and get **your own 24
+  recovery words** when joining. Write them down! You do not produce blocks: your transactions are sent to the creator
+  and only confirmed when **their** PC is running PrivChain with the network on and they produce a block.
+- The app fetches new blocks from all listed peers every minute; "Jetzt abgleichen" (sync now) does it immediately.
+- **Your own transactions** go to each peer one by one, each after a random pause of 5 to 60 seconds and over its own
+  Tor connection. So it can take a while until a transaction reaches the creator.
+- **Onion address only for the creator:** participants do not publish their own address. If you want other
+  participants to connect to you directly, switch on **„Für andere Teilnehmer erreichbar"** (reachable for other
+  participants) under Netzwerk. Switching it off keeps the address; the next time you switch it on it is the same one.
+- **Peer list:** the onion addresses of your peers are stored unencrypted in `node.json` and thus in every backup.
+- **„Abweichende Kette"** (diverging chain) for a peer means: it has a different block than you at the same height.
+  Usually a backup was restored at the creator. The app does not switch by itself; clarify with the creator which
+  chain is valid.
+- No port forwarding, no server, no costs. Nobody learns the other's IP address.
+- Abuse protection: blocks at most 4 MiB, at most 32 simultaneous connections and 60 foreign transactions per minute
+  (10 per Tor connection). Pending transactions older than 24 hours expire and must be sent again.
 
-### Update auf 1.12 (Reihenfolge)
-1.12 schreibt Transaktionen im Format v2: an die Blockchain gebunden, Zertifikate an den Aussteller-Schlüssel,
-Notarisierungen mit Salt, Überweisungen ohne Wechselgeld-Kennzeichnung. Teilnehmer mit 1.8 bis 1.11 gleichen nur so
-lange ab, bis der erste Block eine Transaktion v2 enthält. Danach sehen sie „Teilnehmer muss aktualisieren“.
-1. **Zuerst den Ersteller aktualisieren.** Ein Ersteller mit 1.11 nimmt keine v2-Transaktionen an. Die Transaktionen
-   aktualisierter Teilnehmer blieben dann ausstehend.
-2. Dann alle Teilnehmer bitten, auf 1.12 zu aktualisieren. Auf der Seite Netzwerk steht bei veralteten Peers
-   „Teilnehmer muss aktualisieren“.
-3. Transaktionen im alten Format v1 bleiben gültig, bestehende Blockchains, PDFs und Zertifikatsdateien auch.
+### Updating to 1.12 (order)
+1.12 writes transactions in format v2: bound to the blockchain, certificates bound to the issuer key, notarizations
+with salt, transfers without a change marker. Participants on 1.8 to 1.11 only keep syncing until the first block
+contains a v2 transaction. After that they see "Teilnehmer muss aktualisieren" (participant must update).
+1. **Update the creator first.** A creator on 1.11 does not accept v2 transactions. Updated participants'
+   transactions would then stay pending.
+2. Then ask all participants to update to 1.12. On the Netzwerk page, outdated peers show
+   "Teilnehmer muss aktualisieren".
+3. Transactions in the old format v1 stay valid, and so do existing blockchains, PDFs and certificate files.
 
-**Ausprobieren mit zwei Nodes auf einem PC** (PowerShell): Starte eine zweite App mit eigenem Datenordner:
+**Trying it with two nodes on one PC** (PowerShell): start a second app with its own data folder:
 ```powershell
 $env:PRIVCHAIN_HOME = "$env:LOCALAPPDATA\PrivChain-Test"; & "$env:LOCALAPPDATA\Programs\PrivChain\PrivChain.exe"
 ```
-Im zweiten Fenster „beitreten“ und die `.onion`-Adresse der ersten App eintragen. Ohne Tor geht es auch mit der
-**Test-Adresse** (`127.0.0.1:…`), die unter Netzwerk angezeigt wird.
+In the second window choose "beitreten" (join) and enter the first app's `.onion` address. Without Tor it also works
+with the **test address** (`127.0.0.1:…`) shown under Netzwerk.
 
-## Zertifikate
+## Certificates
 
-In der App unter **Zertifikate**:
-- **Ausstellen:** Aussteller, Titel, Empfänger, optional Details → es entstehen `Zertifikat <Titel> <Transaktion>.json`
-  und `.pdf` in `Dokumente\PrivChain Nachweise` (`<Transaktion>` = die ersten 8 Zeichen der Transaktions-ID). Beide gibst
-  du dem Empfänger. Danach **Block erzeugen**.
-- **Was die App behält:** nur Titel, Datum und Transaktion (`certs/`). Namen, Details und Salt stehen ausschließlich in
-  den Dateien für den Empfänger. Die App kann das PDF später nicht neu erzeugen.
-- **Lokale Kopie löschen:** in der Liste „Von dir ausgestellt“. Löscht die Dateien dieser Transaktion im Ordner
-  „PrivChain Nachweise“ und kürzt Einträge von vor 1.12 („alte Kopie mit Namen“) auf Titel, Datum und Transaktion. Der
-  Eintrag bleibt in der Liste, Widerrufen geht weiter. Weitergegebene oder verschobene Kopien und alte Backups löscht die
-  App nicht. Das ganze Löschkonzept: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#löschkonzept).
-- **Prüfen:** die `.json`-Datei hineinziehen → ✓ gültig / ✗ widerrufen / ✗ nicht registriert (verändert oder gefälscht).
-  Kommandozeile: `privchain cert verify <datei>.json` (Exit 0 gültig, 3 unbekannt, 4 widerrufen).
-- **Widerrufen:** in der Liste „Von dir ausgestellt“. Nur der ursprüngliche Aussteller kann widerrufen, das erzwingt die Blockchain.
+In the app under **Zertifikate** (certificates):
+- **Issuing:** issuer, title, holder, optional details → this creates `Zertifikat <title> <transaction>.json` and
+  `.pdf` in `Documents\PrivChain Nachweise` (`<transaction>` = the first 8 characters of the transaction ID). Give
+  both to the holder. Then **Block erzeugen** (create block).
+- **What the app keeps:** only title, date and transaction (`certs/`). Names, details and salt are stored only in the
+  files for the holder. The app cannot recreate the PDF later.
+- **Deleting the local copy:** in the list "Von dir ausgestellt" (issued by you). Deletes this transaction's files in
+  the "PrivChain Nachweise" folder and shortens entries from before 1.12 ("alte Kopie mit Namen", old copy with names)
+  to title, date and transaction. The entry stays in the list and can still be revoked. Copies you handed out or moved,
+  and old backups, are not deleted by the app. The full deletion concept:
+  [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#deletion-concept).
+- **Verifying:** drag in the `.json` file → ✓ valid / ✗ revoked / ✗ not registered (changed or forged).
+  Command line: `privchain cert verify <file>.json` (exit 0 valid, 3 unknown, 4 revoked).
+- **Revoking:** in the list "Von dir ausgestellt". Only the original issuer can revoke; the blockchain enforces this.
 
-Datenschutz und Grenzen:
-- In der Blockchain steht nur `SHA-256(Aussteller-Schlüssel + Inhalt + 128-Bit-Salt)`, signiert mit deinem
-  Aussteller-Schlüssel. Keine Namen, keine Details, und durch den Salt lässt sich auch kein Name durchprobieren. Weil
-  der Aussteller-Schlüssel mitzählt, kann niemand einen kopierten Fingerabdruck vor dir registrieren.
-- Zertifikatsdateien ab 1.12 (`"version": 2`) prüft nur PrivChain 1.12 oder neuer.
-- Der Aussteller-Schlüssel ist für alle Zertifikate derselbe, so lassen sie sich dir zuordnen. Der Ausstellername ist
-  eine Selbstangabe, verlässlich ist die **Aussteller-Adresse**, wenn man sie aus vertrauenswürdiger Quelle kennt.
-- Prüfen kann nur, wer Zugriff auf diese Blockchain hat. Ohne Netzwerk bist das nur du (bzw. wer eine Kopie deiner Blockchain bekommt).
+Data protection and limits:
+- The blockchain only stores `SHA-256(issuer key + content + 128-bit salt)`, signed with your issuer key. No names,
+  no details, and because of the salt no name can be guessed by trial. Because the issuer key is included, nobody can
+  register a copied fingerprint before you.
+- Certificate files from 1.12 (`"version": 2`) can only be verified by PrivChain 1.12 or newer.
+- The issuer key is the same for all certificates, so they can be attributed to you. The issuer name is
+  self-declared; what is reliable is the **issuer address**, if it is known from a trustworthy source.
+- Only someone with access to this blockchain can verify. Without a network that is only you (or whoever gets a copy
+  of your blockchain).
 
-## Externe Apps (z. B. CIVITAS)
+## External apps (e.g. CIVITAS)
 
-Andere Programme auf demselben PC können Zertifikate ausstellen und Dateien notarisieren. In den Einstellungen einen
-**API-Schlüssel** erzeugen (wird nur einmal angezeigt, neu erzeugen ersetzt ihn, löschen stoppt die Schnittstelle).
-Dann läuft ein Server nur auf `http://127.0.0.1:8766` (Port in `node.json` als `ext_port`). Jede Anfrage braucht
-`Authorization: Bearer pck_…`, Bodies sind JSON. Schreiben geht nur bei aktivem Entwicklermodus mit gemerktem
-Wallet-Passwort, sonst `423 {"error": "locked"}`. Im Entwicklermodus schreiben externe Apps also ohne Passwortabfrage,
-ohne Zeitgrenze, bis du „Sperren“ wählst oder die App beendest. Mit `"bitcoin": true` schickt `POST /ext/v1/notarize`
-einen verschleierten Wert an die drei OpenTimestamps-Kalender, die dabei deine IP-Adresse sehen.
-Risiken: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#api-schlüssel-für-externe-apps-und-automatische-blöcke).
+Other programs on the same PC can issue certificates and notarize files. Create an **API key** in the settings
+(shown only once; creating a new one replaces it; deleting it stops the interface). A server then runs only on
+`http://127.0.0.1:8766` (port in `node.json` as `ext_port`). Every request needs
+`Authorization: Bearer pck_…`; bodies are JSON. Writing only works with developer mode active and the wallet password
+remembered, otherwise `423 {"error": "locked"}`. So in developer mode external apps write without a password prompt
+and without a time limit, until you choose "Sperren" (lock) or quit the app. With `"bitcoin": true`,
+`POST /ext/v1/notarize` sends a hidden value to the three OpenTimestamps calendars, which see your IP address.
+Risks: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#api-keys-for-external-apps-and-automatic-blocks).
 
-| Anfrage | Body | Antwort |
+| Request | Body | Response |
 |---|---|---|
 | `GET /ext/v1/status` | – | `{version, height, genesis, wallet_ready, node_ready, auto_blocks}` |
-| `POST /ext/v1/cert/issue` | `{title, holder, details?, issuer_name?}` | `{tx, doc}` (keine Dateien in „Nachweise“). Ab 1.12 hat `doc` zusätzlich `"version": 2` und `issuer_public_key`. |
+| `POST /ext/v1/cert/issue` | `{title, holder, details?, issuer_name?}` | `{tx, doc}` (no files in "Nachweise"). From 1.12 `doc` also has `"version": 2` and `issuer_public_key`. |
 | `POST /ext/v1/cert/revoke` | `{tx}` | `{id}` |
-| `POST /ext/v1/cert/verify` | `{doc}` | wie `privchain cert verify` (`status`: valid/revoked/unknown), Zertifikate v1 und v2 |
+| `POST /ext/v1/cert/verify` | `{doc}` | Like `privchain cert verify` (`status`: valid/revoked/unknown), certificates v1 and v2 |
 | `POST /ext/v1/notarize` | `{sha256, bitcoin?}` | `{id, salt, proof, bitcoin?: {state: pending/error, …}}` |
 | `GET /ext/v1/notary/<sha256>[?salt=<hex32>]` | – | `{found, confirmed, height, time, tx, bitcoin}` |
 
-1.12 hat die Schnittstelle nur erweitert, Pfade, Fehlercodes und bestehende Felder sind gleich. `salt` und `proof`
-(Nachweis-JSON) muss eine externe App nur speichern, wenn Dritte die Notarisierung auf einem **anderen** Node prüfen
-sollen. Auf diesem PC findet `/ext/v1/notary/<sha256>` die Notarisierung auch ohne Salt.
+1.12 only extended the interface; paths, error codes and existing fields are unchanged. An external app only needs
+to store `salt` and `proof` (proof JSON) if third parties are to verify the notarization on **another** node. On this
+PC, `/ext/v1/notary/<sha256>` finds the notarization without the salt too.
 
-Neue Einträge zählen erst nach dem nächsten Block. Dafür gibt es **automatische Blöcke** (Einstellung `auto_blocks`):
-jede Minute ein Block, wenn Transaktionen ausstehen, dieser PC der Ersteller ist und das Node-Passwort gemerkt ist.
+New entries only count after the next block. That is what **automatic blocks** are for (setting `auto_blocks`):
+one block per minute if transactions are pending, this PC is the creator and the node password is remembered.
 
-## Token (Lernwährung, kein echter Geldwert)
+## Tokens (learning currency, no real monetary value)
 
-| Aktion | App (Seite **Token**) | Kommandozeile |
+| Action | App (page **Token**) | Command line |
 |---|---|---|
-| Token erstellen | „Neuen Token erstellen“: Kürzel, Name, Gesamtmenge | `privchain token create PUNKT "Vereinspunkte" 10000` |
-| Empfangen | „Neue Empfangsadresse“ | `privchain token receive` |
-| Senden | Kürzel, Empfänger `pc1…`, Menge | `privchain token send PUNKT pc1… 250` |
-| Guthaben | „Guthaben anzeigen“ | `privchain token balance` |
+| Create a token | "Neuen Token erstellen" (create new token): symbol, name, total supply | `privchain token create POINT "Club points" 10000` |
+| Receive | "Neue Empfangsadresse" (new receiving address) | `privchain token receive` |
+| Send | Symbol, recipient `pc1…`, amount | `privchain token send POINT pc1… 250` |
+| Balance | "Guthaben anzeigen" (show balance) | `privchain token balance` |
 
-Danach wie immer **Block erzeugen**. So funktioniert es:
-- **Feste Menge:** Die Gesamtmenge wird beim Erstellen festgelegt und kann nie erhöht werden, auch nicht vom Ersteller.
-- **Kontostände:** Jede Adresse hat ein Guthaben. Die Blockchain berechnet es aus allen Blöcken neu und lehnt jede Überweisung
-  ohne Deckung ab, auch wenn ein Block korrekt signiert ist.
-- **Rest:** Jede genutzte Absenderadresse wird ganz ausgegeben, der Rest geht an eine **neue eigene Adresse**. In der
-  Blockchain sieht er aus wie eine normale Zahlung (keine Wechselgeld-Kennzeichnung, Ausgänge in Zufallsreihenfolge).
-  Die alten Adressen sind danach leer und werden nie wieder benutzt. Für Zahlungen an dich erzeugst du jedes Mal eine
-  neue Empfangsadresse.
-- **Mehrere Adressen:** Reicht keine einzelne Adresse, zahlt die Wallet aus mehreren (größte zuerst, bis zu 8 in einer
-  Überweisung). **Grenze:** Wer die Blockchain sieht, erkennt, dass alle Absenderadressen einer Überweisung dir gehören.
-- **Grenzen:** nur ganze Einheiten. Kontostände sind öffentlich in der Blockchain, Beträge nicht verschlüsselt. Solange nur dein
-  Node existiert, bestimmst du allein, was gilt.
+Then, as always, **Block erzeugen** (create block). How it works:
+- **Fixed supply:** the total supply is set at creation and can never be increased, not even by the creator.
+- **Balances:** every address has a balance. The blockchain recomputes it from all blocks and rejects any transfer
+  without cover, even if a block is correctly signed.
+- **Remainder:** every sender address used is spent completely; the remainder goes to a **new address of your own**.
+  On the blockchain it looks like a normal payment (no change marker, outputs in random order). The old addresses are
+  empty afterwards and never used again. For payments to you, create a new receiving address each time.
+- **Several addresses:** if no single address is enough, the wallet pays from several (largest first, up to 8 in one
+  transfer). **Limit:** whoever sees the blockchain can tell that all sender addresses of one transfer belong to you.
+- **Limits:** whole units only. Balances are public on the blockchain; amounts are not encrypted. As long as only your
+  node exists, you alone decide what is valid.
 
-## Wiederherstellungswörter
+## Recovery words
 
-- **Neue Blockchains (ab 1.4):** Beim Einrichten erscheinen einmalig 24 Wörter (BIP-39). Aus ihnen werden der
-  Node-Schlüssel und alle Transaktionsschlüssel abgeleitet (SLIP-0010, Ed25519, Pfade `7563'/0'/0'` bzw. `7563'/1'/i'`).
-- **Bestehende Blockchains:** Unter **Einstellungen → Wörter einrichten**. Ab dann erzeugte Schlüssel sind wiederherstellbar.
-  Ältere Zufallsschlüssel und der Node-Schlüssel der Blockchain lassen sich nicht nachträglich in Wörter umwandeln,
-  für sie bleibt das **Backup** nötig.
-- **Wörter anzeigen:** Beim Ersteller fragt die App **beide** Passwörter (Wallet und Node) ab, damit das
-  Wallet-Passwort allein nicht an den Node-Schlüssel heranführt. Teilnehmer brauchen weiterhin nur das Wallet-Passwort.
-- **Wiederherstellen:** **Einstellungen → Wallet aus Wörtern wiederherstellen**. Die App durchsucht die Blockchain nach
-  Transaktionen deiner abgeleiteten Schlüssel, auch nach Token-Empfangs- und Wechselgeld-Adressen.
-  Token-Guthaben und das Widerrufen eigener Zertifikate sind danach wieder vollständig da.
-  Vorhandene Wallet-Dateien werden umbenannt, nie gelöscht.
-- **Grenze:** Die Wörter stellen Schlüssel wieder her, nicht die Blockchain-Daten. Ohne Netzwerk braucht es dafür weiterhin ein Backup.
-- Wer die Wörter kennt, kann deine Schlüssel nutzen. Nur auf Papier und offline aufbewahren.
-- **Ersteller nach dem Update auf 1.8.1:** einmal **Einstellungen → Wörter anzeigen** mit beiden Passwörtern aufrufen,
-  das stellt das Wallet um. Backups von vor 1.8.1 enthalten die Wörter noch, geschützt nur durch das Wallet-Passwort:
-  danach ein neues Backup machen und alte löschen oder so sicher aufbewahren wie die Wörter.
+- **New blockchains (from 1.4):** during setup, 24 words (BIP-39) appear once. The node key and all transaction keys
+  are derived from them (SLIP-0010, Ed25519, paths `7563'/0'/0'` and `7563'/1'/i'`).
+- **Existing blockchains:** under **Einstellungen → Wörter einrichten** (settings → set up words). Keys created from
+  then on can be recovered. Older random keys and the blockchain's node key cannot be turned into words afterwards;
+  for them the **backup** stays necessary.
+- **Showing the words:** for the creator the app asks for **both** passwords (wallet and node), so that the wallet
+  password alone does not lead to the node key. Participants still only need the wallet password.
+- **Restoring:** **Einstellungen → Wallet aus Wörtern wiederherstellen** (settings → restore wallet from words). The
+  app searches the blockchain for transactions of your derived keys, including token receiving and change addresses.
+  Token balances and revoking your own certificates are then fully available again. Existing wallet files are
+  renamed, never deleted.
+- **Limit:** the words restore keys, not the blockchain data. Without a network you still need a backup for that.
+- Whoever knows the words can use your keys. Keep them only on paper and offline.
+- **Creator after updating to 1.8.1:** open **Einstellungen → Wörter anzeigen** (show words) once with both
+  passwords; this converts the wallet. Backups from before 1.8.1 still contain the words, protected only by the
+  wallet password: make a new backup afterwards and delete old ones, or keep them as safe as the words.
 
 ## Troubleshooting
 
-| Problem | Lösung |
+| Problem | Solution |
 |---|---|
-| `privchain` wird nicht gefunden | venv aktivieren oder `python -m privchain` verwenden |
+| `privchain` is not found | Activate the venv or use `python -m privchain` |
 | `Activate.ps1 cannot be loaded` | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
-| `error: wrong password or corrupted data` | falsches Passwort. Ohne Passwort ist ein Wallet nicht wiederherstellbar. |
-| `no chain in … run privchain init` | falsches `--data-dir` oder noch nicht initialisiert |
-| Port 8765 belegt | `privchain explorer --port 8800` |
-| `validate` oder „Vollständig prüfen“ meldet Fehler | Backup wiederherstellen, siehe [Backup und Wiederherstellung](#backup-und-wiederherstellung) |
-| Wiederherstellen: `… ist gesperrt (noch geöffnet)` | Eine andere Anwendung oder ein zweiter PrivChain-Prozess hat die Datei offen. PrivChain bzw. das Programm schließen und erneut versuchen. Nichts wurde verändert. |
-| `node.json ist gesperrt – läuft gerade ein anderer PrivChain-Befehl?` | Ein anderer `privchain`-Befehl oder die App schreibt gerade `node.json`. Kurz warten und erneut versuchen. |
-| PDF: `Diese Zeichen kann das PDF noch nicht darstellen: …` | Die Schrift DejaVu Sans hat diese Zeichen nicht. Den Text ohne sie schreiben. |
-| `block timestamp too far in the future` | Systemuhr prüfen |
-| „Der Computer wurde durch Windows geschützt“ (SmartScreen) | **Weitere Informationen → Trotzdem ausführen**. Die App hat kein kostenpflichtiges Microsoft-Zertifikat. |
-| Wallet-Passwort vergessen | **Einstellungen → Wallet aus Wörtern wiederherstellen** mit deinen 24 Wörtern und einem neuen Passwort. Ohne Wörter (Blockchains vor 1.4 ohne „Wörter einrichten“) ist das Wallet verloren. |
-| Automatisches Backup: `Ordner nicht erreichbar: …` | USB-Stick/Laufwerk einstecken oder unter **Einstellungen** einen anderen Zielordner wählen. Die App versucht es stündlich erneut. |
-| Netzwerk bleibt bei „verbinde mit dem Tor-Netzwerk …“ oder zeigt „✗ Fehler“ | Netzwerk aus- und wieder einschalten. Prüfen, ob Firewall/Virenscanner `tor.exe` im PrivChain-Ordner blockiert. In manchen Netzen (Firma, Schule) ist Tor gesperrt. |
-| `peer runs a different blockchain (genesis does not match)` | Die Adresse gehört zu einer anderen Blockchain. `.onion`-Adresse beim Ersteller nachfragen. |
-| `peer sent an invalid block – rejected (…)` | Der Peer liefert ungültige Daten. Nichts wurde übernommen. Peer entfernen und den Ersteller informieren. |
-| `only the creator of this blockchain produces blocks …` | Du bist Teilnehmer. Deine Transaktionen gehen an den Ersteller und landen in seinem nächsten Block. |
-| Nach dem Start fehlt der Genesis-Hash bzw. das Netzwerk meldet `genesis does not match`, im Datenordner liegt `node.json.corrupt-…` | `node.json` war beschädigt und wurde beiseitegelegt. App schließen, `node.json` aus dem letzten Backup in den Datenordner kopieren, App starten. |
-| Transaktionen bleiben „ausstehend“ | Der Ersteller ist offline oder hat noch keinen Block erzeugt. Warten, bis er online ist. Nach 24 Stunden verfallen sie und müssen neu gesendet werden. |
+| `error: wrong password or corrupted data` | Wrong password. Without the password a wallet cannot be recovered. |
+| `no chain in … run privchain init` | Wrong `--data-dir`, or not initialized yet |
+| Port 8765 in use | `privchain explorer --port 8800` |
+| `validate` or "Vollständig prüfen" reports errors | Restore a backup, see [Backup and restore](#backup-and-restore) |
+| Restore: `… ist gesperrt (noch geöffnet)` (is locked, still open) | Another application or a second PrivChain process has the file open. Close PrivChain or that program and try again. Nothing was changed. |
+| `node.json ist gesperrt – läuft gerade ein anderer PrivChain-Befehl?` (node.json is locked, is another PrivChain command running?) | Another `privchain` command or the app is writing `node.json`. Wait a moment and try again. |
+| PDF: `Diese Zeichen kann das PDF noch nicht darstellen: …` (the PDF cannot show these characters yet) | The DejaVu Sans font does not have these characters. Write the text without them. |
+| `block timestamp too far in the future` | Check the system clock |
+| "Windows protected your PC" (SmartScreen) | **More info → Run anyway**. The app has no paid Microsoft certificate. |
+| Forgot the wallet password | **Einstellungen → Wallet aus Wörtern wiederherstellen** with your 24 words and a new password. Without words (blockchains before 1.4 without "Wörter einrichten") the wallet is lost. |
+| Automatic backup: `Ordner nicht erreichbar: …` (folder not reachable) | Plug in the USB stick/drive or choose another target folder under **Einstellungen**. The app retries hourly. |
+| Network stays at "verbinde mit dem Tor-Netzwerk …" (connecting to the Tor network) or shows "✗ Fehler" (error) | Switch the network off and on again. Check whether a firewall/virus scanner blocks `tor.exe` in the PrivChain folder. Some networks (company, school) block Tor. |
+| `peer runs a different blockchain (genesis does not match)` | The address belongs to another blockchain. Ask the creator for the `.onion` address. |
+| `peer sent an invalid block – rejected (…)` | The peer delivers invalid data. Nothing was taken over. Remove the peer and inform the creator. |
+| `only the creator of this blockchain produces blocks …` | You are a participant. Your transactions go to the creator and land in their next block. |
+| After start the genesis hash is missing, or the network reports `genesis does not match`, and the data folder contains `node.json.corrupt-…` | `node.json` was damaged and set aside. Close the app, copy `node.json` from the last backup into the data folder, start the app. |
+| Transactions stay "ausstehend" (pending) | The creator is offline or has not produced a block yet. Wait until they are online. After 24 hours they expire and must be sent again. |
 
 ## Roadmap
 
-| Phase | Stand |
+| Phase | Status |
 |---|---|
-| 1 Fundament (Core, Genesis, Blöcke, Transaktionen, Validierung, Speicher, Tests) | ✅ fertig |
-| 2 Explorer | ✅ fertig (nur lesend) |
-| 3 Wallet | ✅ Schlüssel, Adressen, Signaturen, verschlüsselte Speicherung, Backup, Wiederherstellungswörter (1.4), Kontostände (1.5), Wiederherstellen eines Backups in der App (1.13) |
-| 4 API | ✅ Lese-API. Schreib-API für die Desktop-App (Sitzungs-Token, ein Vorgang gleichzeitig). API-Schlüssel für externe Apps (1.10, nur Loopback) |
-| Desktop-App + Updates | ✅ Windows-Installer, eigenes Fenster, signierte Opt-in-Updates über GitHub Releases |
-| 5 Netzwerk | ✅ Tor-Onion-Services (1.8), Beitreten, Abgleich, Weiterleitung von Transaktionen. Offen: mehrere Authorities |
-| 6 Privacy | ✅ Tor-Transport (1.8). Einzelversand mit Zufallspausen, Onion nur für Ersteller, Notarisierung mit Salt, Zertifikate ohne lokale Namen (1.12). Offen: Confidential Transactions, ZK-Proofs |
-| 7 Token, Zertifikate, Smart Contracts, Plugins | ✅ Token (1.5), Zertifikate (1.7). ⏳ Smart Contracts, Plugins nicht implementiert |
+| 1 Foundation (core, genesis, blocks, transactions, validation, storage, tests) | ✅ done |
+| 2 Explorer | ✅ done (read-only) |
+| 3 Wallet | ✅ Keys, addresses, signatures, encrypted storage, backup, recovery words (1.4), balances (1.5), restoring a backup in the app (1.13) |
+| 4 API | ✅ Read API. Write API for the desktop app (session token, one operation at a time). API keys for external apps (1.10, loopback only) |
+| Desktop app + updates | ✅ Windows installer, own window, signed opt-in updates via GitHub Releases |
+| 5 Network | ✅ Tor onion services (1.8), joining, sync, relaying transactions. Open: multiple authorities |
+| 6 Privacy | ✅ Tor transport (1.8). One-by-one sending with random pauses, onion only for the creator, notarization with salt, certificates without local names (1.12). Open: confidential transactions, ZK proofs |
+| 7 Tokens, certificates, smart contracts, plugins | ✅ Tokens (1.5), certificates (1.7). ⏳ Smart contracts, plugins not implemented |
 
-## Lizenz
+## License
 
-MIT, siehe [LICENSE](LICENSE). Mitgelieferte Drittanbieter-Dateien (jsQR, DejaVu-Schrift) behalten ihre eigenen
-Lizenzen (siehe oben).
+MIT, see [LICENSE](LICENSE). Bundled third-party files (jsQR, DejaVu font) keep their own licenses (see above).

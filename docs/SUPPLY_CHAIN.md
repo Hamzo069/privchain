@@ -1,72 +1,73 @@
-# Lieferkette (Build und Release)
+# Supply chain (build and release)
 
-## Was fest gepinnt ist
+## What is pinned
 
-| Baustein | Wo | Prüfung |
+| Component | Where | Check |
 |---|---|---|
-| GitHub Actions | `ci.yml`, `release.yml` | jede `uses:`-Zeile auf einen 40-stelligen Commit-SHA |
-| Python-Pakete Tests | `packaging/ci-requirements.txt` | `pip install --require-hashes --no-deps`, Projekt danach mit `--no-build-isolation` |
-| Python-Pakete Build | `packaging/build-requirements.txt` | dito, Windows-Wheels |
-| Python-Pakete Signieren | `packaging/sign-requirements.txt` | dito, nur Binär-Wheels |
-| Tor Expert Bundle | `release.yml` `TOR_VERSION` + `TOR_SHA256` | `sha256sum -c` **und** PGP-Signatur vom Tor-Browser-Entwicklerschlüssel `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290` |
-| Inno Setup | `release.yml` `INNO_VERSION` + `INNO_SHA256` | SHA-256 des offiziellen Installers, danach muss `ISCC.exe` genau die gepinnte Version melden. Eine vorinstallierte Kopie auf dem Runner wird nie benutzt. |
+| GitHub Actions | `ci.yml`, `release.yml` | every `uses:` line pinned to a 40-character commit SHA |
+| Python packages, tests | `packaging/ci-requirements.txt` | `pip install --require-hashes --no-deps`, then the project with `--no-build-isolation` |
+| Python packages, build | `packaging/build-requirements.txt` | same, Windows wheels |
+| Python packages, signing | `packaging/sign-requirements.txt` | same, binary wheels only |
+| Tor Expert Bundle | `release.yml` `TOR_VERSION` + `TOR_SHA256` | `sha256sum -c` **and** PGP signature from the Tor Browser developer key `EF6E 286D DA85 EA2A 4BA7 DE68 4E2C 6E87 9329 8290` |
+| Inno Setup | `release.yml` `INNO_VERSION` + `INNO_SHA256` | SHA-256 of the official installer; afterwards `ISCC.exe` must report exactly the pinned version. A copy preinstalled on the runner is never used. |
 
-Steht ein Pin noch auf `UNPINNED` oder passt ein Hash nicht, bricht der Build ab. Es gibt keinen Rückfall auf
-„neueste Version“ oder einen ungeprüften Download.
+If a pin is still `UNPINNED` or a hash does not match, the build stops. There is no fallback to "latest version" or
+to an unchecked download.
 
-## Pins anheben
+## Bumping pins
 
-Immer auf einem eigenen Rechner, nie aus dem Workflow heraus. Hash und Signatur selbst prüfen, dann committen.
+Always on your own computer, never from the workflow. Check hash and signature yourself, then commit.
 
 **Tor Expert Bundle**
-1. Version wählen: aktuelle stabile Tor-Browser-Version unter <https://dist.torproject.org/torbrowser/>.
-2. Laden: `tor-expert-bundle-windows-x86_64-<ver>.tar.gz` und `.asc` aus `https://dist.torproject.org/torbrowser/<ver>/`.
-3. Signatur prüfen:
-   `gpg --auto-key-locate nodefault,wkd --locate-keys torbrowser@torproject.org` und
-   `gpg --verify <datei>.asc <datei>` – der Fingerprint muss `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290` sein.
-4. `sha256sum <datei>` und mit `sha256sums-signed-build.txt` im selben Verzeichnis vergleichen.
-5. `TOR_VERSION` und `TOR_SHA256` in `release.yml` setzen.
+1. Choose the version: the current stable Tor Browser version at <https://dist.torproject.org/torbrowser/>.
+2. Download `tor-expert-bundle-windows-x86_64-<ver>.tar.gz` and `.asc` from `https://dist.torproject.org/torbrowser/<ver>/`.
+3. Check the signature:
+   `gpg --auto-key-locate nodefault,wkd --locate-keys torbrowser@torproject.org` and
+   `gpg --verify <file>.asc <file>`. The fingerprint must be `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290`.
+4. Run `sha256sum <file>` and compare with `sha256sums-signed-build.txt` in the same directory.
+5. Set `TOR_VERSION` and `TOR_SHA256` in `release.yml`.
 
-Alte Versionen verschwinden von `dist.torproject.org`. Der Workflow lädt dann aus
-`https://archive.torproject.org/tor-package-archive/torbrowser/<ver>/` (gleiche Datei, gleicher Hash, gleiche
-Signatur). Trotzdem bei jedem Release prüfen, ob es eine neuere Tor-Version mit Sicherheitskorrekturen gibt.
+Old versions disappear from `dist.torproject.org`. The workflow then downloads from
+`https://archive.torproject.org/tor-package-archive/torbrowser/<ver>/` (same file, same hash, same signature).
+Still check on every release whether a newer Tor version with security fixes exists.
 
 **Inno Setup**
-1. Version wählen unter <https://jrsoftware.org/isdl.php>.
-2. `https://github.com/jrsoftware/issrc/releases/download/is-<ver mit _>/innosetup-<ver>.exe` (offizielle Releases des Inno-Setup-Autors) laden, `sha256sum` bilden. Die Datei ist von
-   Jordan Russell Authenticode-signiert: unter Windows mit `Get-AuthenticodeSignature` prüfen.
-3. `INNO_VERSION` (dreistellig, z. B. `6.4.3`) und `INNO_SHA256` setzen.
+1. Choose the version at <https://jrsoftware.org/isdl.php>.
+2. Download `https://github.com/jrsoftware/issrc/releases/download/is-<ver with _>/innosetup-<ver>.exe` (official
+   releases by the Inno Setup author) and compute `sha256sum`. The file is Authenticode-signed by Jordan Russell:
+   check it on Windows with `Get-AuthenticodeSignature`.
+3. Set `INNO_VERSION` (three parts, e.g. `6.4.3`) and `INNO_SHA256`.
 
-**Python-Pakete** – Befehl steht jeweils im Kopf der Requirements-Datei (`uv pip compile … --generate-hashes`).
-Gleiche Versionen in `build-`, `ci-` und `sign-requirements.txt` halten.
+**Python packages:** the command is at the top of each requirements file (`uv pip compile … --generate-hashes`).
+Keep the same versions in `build-`, `ci-` and `sign-requirements.txt`.
 
-## Authenticode (nur Analyse, nichts umgesetzt)
+## Authenticode (analysis only, nothing implemented)
 
-Heute ist nur das Update mit Ed25519 signiert (`tools/release_sign.py`, Schlüssel nur im Job `sign-and-publish`).
-Der Installer selbst hat keine Authenticode-Signatur. Folge: Windows SmartScreen zeigt beim ersten Start
-„Der Computer wurde durch Windows geschützt“ (unbekannter Herausgeber), bis die Datei genug Reputation hat.
-Die Echtheit lässt sich nur über den SHA-256 auf der Release-Seite prüfen.
+Today only the update is signed, with Ed25519 (`tools/release_sign.py`, key only in the `sign-and-publish` job).
+The installer itself has no Authenticode signature. As a result, Windows SmartScreen shows "Windows protected your PC"
+(unknown publisher) on first start until the file has enough reputation. Authenticity can only be checked via the
+SHA-256 on the release page.
 
-| Option | Kosten pro Jahr (Richtwert, vor Kauf prüfen) | Voraussetzungen | SmartScreen |
+| Option | Cost per year (rough, check before buying) | Requirements | SmartScreen |
 |---|---|---|---|
-| OV-Zertifikat (Organization Validation) | ca. 200–500 € | geprüfte Firma oder Einzelperson (je nach CA); seit Juni 2023 Schlüssel nur noch auf Hardware (Token/HSM) oder Cloud-HSM der CA, Cloud-Signieren oft gegen Aufpreis (ca. 10–30 € pro Monat) | Reputation baut sich über Downloads auf, Warnung anfangs weiter |
-| EV-Zertifikat (Extended Validation) | ca. 300–700 € | eingetragene Firma, strengere Prüfung, Hardware-Token oder Cloud-HSM | seit 2024 **kein** Sofort-Vertrauen mehr, Reputation baut sich wie bei OV auf |
-| Azure Trusted Signing (Microsoft) | ca. 10 USD pro Monat (Basic, 5.000 Signaturen), also rund 120 USD pro Jahr | Azure-Konto; Organisationen mit mindestens 3 Jahren nachweisbarer Geschäftstätigkeit, Einzelpersonen nur in ausgewählten Ländern (Stand prüfen); Zertifikate leben nur 3 Tage, Schlüssel bleibt bei Microsoft | wie OV, Reputation hängt an der geprüften Identität, nicht am einzelnen Zertifikat, und überlebt deshalb Zertifikatswechsel |
+| OV certificate (Organization Validation) | approx. €200–500 | verified company or individual (depending on the CA); since June 2023 keys only on hardware (token/HSM) or the CA's cloud HSM, cloud signing often extra (approx. €10–30 per month) | reputation builds up through downloads, warning continues at first |
+| EV certificate (Extended Validation) | approx. €300–700 | registered company, stricter checks, hardware token or cloud HSM | since 2024 **no** instant trust any more, reputation builds up as with OV |
+| Azure Trusted Signing (Microsoft) | approx. USD 10 per month (Basic, 5,000 signatures), so about USD 120 per year | Azure account; organizations with at least 3 years of verifiable business history, individuals only in selected countries (check current status); certificates live only 3 days, the key stays with Microsoft | like OV; reputation is tied to the verified identity, not the individual certificate, and therefore survives certificate changes |
 
-Hardware-Pflicht seit 2023: Ein privater Schlüssel als `.pfx` in einem GitHub-Secret ist nicht mehr erlaubt.
-Für CI kommen deshalb praktisch nur Cloud-Signieren der CA oder Azure Trusted Signing in Frage, ein
-USB-Token funktioniert auf GitHub-Runnern nicht.
+Hardware requirement since 2023: a private key as a `.pfx` in a GitHub secret is no longer allowed. For CI that
+practically leaves the CA's cloud signing or Azure Trusted Signing; a USB token does not work on GitHub runners.
 
-Aufwand in `release.yml`:
-- Signiert werden müssen `PrivChain.exe` (vor dem Einpacken) und der fertige Installer, jeweils mit Zeitstempel
-  (RFC 3161). Die Ed25519-Update-Signatur muss **danach** entstehen, weil sie den SHA-256 der fertigen Datei deckt.
-- Der Build-Job hat bewusst keine Secrets. Saubere Lösung: ein zusätzlicher Windows-Job zwischen `build` und
-  `sign-and-publish`, der nur das Artefakt lädt, signiert und wieder hochlädt. Bei Azure Trusted Signing reicht
-  dafür OIDC (`id-token: write`, föderierte Anmeldung ohne dauerhaftes Secret) plus die offizielle Action,
-  per Commit-SHA gepinnt. Die `.exe` im Installer muss vorher signiert sein, also entweder Inno Setup
-  ebenfalls in diesem Job ausführen oder `SignTool=` in `installer.iss` nutzen.
-- Geschätzt ein bis zwei Tage Arbeit plus Identitätsprüfung durch CA oder Microsoft (Tage bis Wochen).
+Work needed in `release.yml`:
+- `PrivChain.exe` (before packaging) and the finished installer must both be signed, each with a timestamp
+  (RFC 3161). The Ed25519 update signature must be created **afterwards**, because it covers the SHA-256 of the
+  finished file.
+- The build job deliberately has no secrets. Clean solution: an extra Windows job between `build` and
+  `sign-and-publish` that only downloads the artifact, signs it and uploads it again. With Azure Trusted Signing,
+  OIDC (`id-token: write`, federated sign-in without a permanent secret) plus the official action, pinned by commit
+  SHA, is enough. The `.exe` inside the installer must be signed first, so either run Inno Setup in that job too or
+  use `SignTool=` in `installer.iss`.
+- Estimated one to two days of work plus identity verification by the CA or Microsoft (days to weeks).
 
-Empfehlung: Wenn signiert werden soll, Azure Trusted Signing (günstigster Weg, CI-tauglich ohne Hardware),
-sofern die Identitätsprüfung für dich möglich ist. Sonst OV mit Cloud-Signieren der CA. EV lohnt sich wegen
-des weggefallenen SmartScreen-Vorteils nicht mehr. Entscheidung offen (U10).
+Recommendation: if signing is wanted, Azure Trusted Signing (cheapest way, works in CI without hardware), provided
+the identity verification is possible for you. Otherwise OV with the CA's cloud signing. EV is no longer worth it
+since the SmartScreen advantage is gone. Decision open (U10).
